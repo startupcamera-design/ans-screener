@@ -7,6 +7,7 @@ import type { SeriesMarker, Time } from "lightweight-charts";
 import { fetchAll, supabaseBrowser } from "@/lib/supabase-browser";
 import { INDEX_TICKER, MIN_AVG_VALUE, ST_MULT, ST_PERIOD } from "@/lib/config";
 import { supertrend } from "@/lib/supertrend";
+import { LEVEL_HEX, LEVEL_KEYS, LEVEL_LABEL, type Levels } from "@/lib/valuation";
 import { detectBullishPatterns } from "@/lib/candles";
 import { toWeekly } from "@/lib/timeframe";
 import { metricsFromDb, VBar } from "@/lib/metrics";
@@ -46,6 +47,8 @@ export default function StockChart({ ticker }: { ticker: string }) {
   const [showST, setShowST] = useState(true);
   const [showVol, setShowVol] = useState(true);
   const [showPat, setShowPat] = useState(false);
+  const [showVal, setShowVal] = useState(true);
+const [levels, setLevels] = useState<Levels | null>(null);
   const [legend, setLegend] = useState<Legend | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const isIndex = ticker === INDEX_TICKER;
@@ -133,7 +136,20 @@ export default function StockChart({ ticker }: { ticker: string }) {
       }
     })();
   }, [ticker, isIndex]);
-
+useEffect(() => {
+  let off = false;
+  supabaseBrowser()
+    .from("watchlist")
+    .select("v_very_under,v_under,v_fair,v_over,v_very_over")
+    .eq("ticker", ticker)
+    .maybeSingle()
+    .then(({ data }) => {
+      if (off || !data) return;
+      const d = data as any;
+      setLevels({ veryUnder: +d.v_very_under, under: +d.v_under, fair: +d.v_fair, over: +d.v_over, veryOver: +d.v_very_over });
+    });
+  return () => { off = true; };
+}, [ticker]);
   const bars = useMemo(() => (tf === "W" ? toWeekly(daily) : daily), [daily, tf]);
   const st = useMemo(() => supertrend(bars, ST_PERIOD, ST_MULT), [bars]);
   const dailySt = useMemo(() => supertrend(daily, ST_PERIOD, ST_MULT), [daily]);
@@ -224,7 +240,14 @@ export default function StockChart({ ticker }: { ticker: string }) {
         }))
       );
     }
-
+if (levels && showVal) {
+  for (const k of LEVEL_KEYS) {
+    candle.createPriceLine({
+      price: levels[k], color: LEVEL_HEX[k], lineWidth: k === "fair" ? 2 : 1, lineStyle: k === "fair" ? 0 : 2,
+      axisLabelVisible: true, title: LEVEL_LABEL[k],
+    });
+  }
+}
     const markers: SeriesMarker<Time>[] = [];
     if (showST && st.length > 0) {
       const lineOpts = {

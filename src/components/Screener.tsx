@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { fetchAll, supabaseBrowser } from "@/lib/supabase-browser";
 import { INDEX_TICKER, MIN_AVG_VALUE, ST_MULT, ST_PERIOD } from "@/lib/config";
 import { Metrics, metricsFromDb } from "@/lib/metrics";
+import WatchlistPanel from "./WatchlistPanel";
 import { percentileMap, scoreMetrics } from "@/lib/scoring";
 import {
   buildMorningActionText,
@@ -645,7 +646,7 @@ export default function Screener() {
   return (
     <div className="space-y-5">
       <MarketBanner bull={summary.bull} total={summary.bull + summary.bear} onRegimeChange={setIhsgBullish} />
-
+<WatchlistPanel />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
