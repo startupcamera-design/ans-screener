@@ -3,13 +3,25 @@
 // Trailing SL, TP Bertahap 50%, Time-Stop 20 bar, serta perbandingan 8 mode Stop Loss (SL-0 s/d SL-7).
 //
 // Pakai:
-//   npx tsx scripts/backtest-sop.ts ./data-csv [--sl-mode eod_hybrid|atr_chandelier|early_be6|ratchet_lock|two_day_flip] [--dump]
+//   npx tsx scripts/backtest-sop.ts ./data-csv [--sl-mode two_day_flip|eod_hybrid|atr_chandelier|early_be6|ratchet_lock|baseline|buf1|buf15] [--dump]
+//   Default --sl-mode = two_day_flip (SL-7), alokasi Rp 40 juta/slot, maks 25 posisi (Skenario A).
 
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { checkHeaders, dedupe, validateRow, type PriceRow } from "../src/lib/csv";
 import { supertrend } from "../src/lib/supertrend";
+import {
+  allocationRp,
+  entryLimitPrice,
+  evaluateEod,
+  initialSl,
+  isTopPick,
+  partialTpTriggered,
+  stDistance,
+  tightSlAfterPartial,
+} from "../src/lib/sop";
+import { VARIANTS, variantByMode } from "../src/lib/variants";
 import { computeMetrics, type Metrics, type VBar } from "../src/lib/metrics";
 import { percentileMap, scoreMetrics } from "../src/lib/scoring";
 import { INDEX_TICKER, MIN_AVG_VALUE, ST_MULT, ST_PERIOD } from "../src/lib/config";
@@ -22,7 +34,7 @@ const { values: opt, positionals } = parseArgs({
     capital: { type: "string", default: "1000000000" }, // Rp 1 Miliar
     alloc: { type: "string", default: "40000000" }, // Default Skenario A: Rp 40 Juta per saham
     "max-pos": { type: "string", default: "25" }, // Default Skenario A: Maks 25 posisi aktif
-    "sl-mode": { type: "string", default: "eod_hybrid" },
+    "sl-mode": { type: "string", default: "two_day_flip" }, // SOP final = SL-7 (lihat docs/CORE.md)
     "min-value": { type: "string", default: String(MIN_AVG_VALUE) },
     "fee-buy": { type: "string", default: "0.0015" }, // 0.15%
     "fee-sell": { type: "string", default: "0.0025" }, // 0.25%
@@ -33,7 +45,7 @@ const { values: opt, positionals } = parseArgs({
 
 if (positionals.length === 0) {
   console.error(
-    "Pakai: npx tsx scripts/backtest-sop.ts <folder-atau-file.csv> [--capital 1000000000] [--alloc 40000000] [--max-pos 25] [--sl-mode eod_hybrid] [--dump]"
+    "Pakai: npx tsx scripts/backtest-sop.ts <folder-atau-file.csv> [--capital 1000000000] [--alloc 40000000] [--max-pos 25] [--sl-mode two_day_flip] [--dump]"
   );
   process.exit(1);
 }
@@ -42,59 +54,16 @@ const INITIAL_CAPITAL = Number(opt.capital);
 const BASE_ALLOC = Number(opt.alloc);
 const MAX_POSITIONS = Math.max(1, Math.floor(Number(opt["max-pos"])));
 const SL_MODE = String(opt["sl-mode"]);
+const VARIANT = variantByMode(SL_MODE);
+if (!VARIANT) {
+  console.error(`--sl-mode tidak dikenal: ${SL_MODE}. Pilihan: ${VARIANTS.map((v) => v.params.exit.mode).join(", ")}`);
+  process.exit(1);
+}
+const P = VARIANT.params; // seluruh aturan entry/exit/alokasi berasal dari src/lib/variants.ts + src/lib/sop.ts
 const MIN_VALUE = Number(opt["min-value"]);
 const FEE_BUY = Number(opt["fee-buy"]);
 const FEE_SELL = Number(opt["fee-sell"]);
 const WARMUP = Math.max(70, Math.floor(Number(opt.warmup)));
-
-const SL_MODE_LABELS: Record<string, string> = {
-  baseline: "SL-0: Baseline (Supertrend - 1 tick)",
-  buf1: "SL-1: Buffer ST -1.0% (Max Risk ~8.5%)",
-  buf15: "SL-2: Buffer ST -1.5% (Max Risk ~9.0%)",
-  eod_hybrid: "SL-3: Hybrid (Hard -8% + BE +10% + EOD Flip)",
-  atr_chandelier: "SL-4: Chandelier ATR (2.5x Entry / 3.0x High)",
-  early_be6: "SL-5: Hybrid + Early Breakeven (+6%)",
-  ratchet_lock: "SL-6: Hybrid + Ratchet Lock (+6%/+12%/+20%)",
-  two_day_flip: "SL-7: Hybrid + 2-Day Bearish Flip Confirm",
-};
-
-/* ---------------- helper fraksi harga BEI & kalkulator SL ---------------- */
-function idxTickSize(price: number): number {
-  if (price < 200) return 1;
-  if (price < 500) return 2;
-  if (price < 2000) return 5;
-  if (price < 5000) return 10;
-  return 25;
-}
-
-function floorToIdxTick(price: number, extraTicks = 0): number {
-  if (!Number.isFinite(price) || price <= 0) return 0;
-  const tick = idxTickSize(price);
-  const base = Math.floor(price / tick) * tick;
-  return Math.max(tick, base - extraTicks * tick);
-}
-
-function calcAutoSl(stLine: number, refPrice: number, mode: string, atrVal = 0): number {
-  if (mode === "buf1") {
-    const raw = floorToIdxTick(stLine * 0.99, 1);
-    const floorCap = floorToIdxTick(refPrice * 0.915, 0);
-    return Math.max(raw, floorCap);
-  }
-  if (mode === "buf15") {
-    const raw = floorToIdxTick(stLine * 0.985, 1);
-    const floorCap = floorToIdxTick(refPrice * 0.91, 0);
-    return Math.max(raw, floorCap);
-  }
-  if (mode === "atr_chandelier") {
-    const atrStop = atrVal > 0 ? refPrice - 2.5 * atrVal : refPrice * 0.92;
-    const floorCap = refPrice * 0.92; // tetap dibatasi maks -8%
-    return floorToIdxTick(Math.max(atrStop, floorCap), 0);
-  }
-  if (mode === "eod_hybrid" || mode === "early_be6" || mode === "ratchet_lock" || mode === "two_day_flip") {
-    return floorToIdxTick(refPrice * 0.92, 0);
-  }
-  return floorToIdxTick(stLine, 1);
-}
 
 /* ---------------- baca CSV ---------------- */
 function listCsv(p: string): string[] {
@@ -200,9 +169,9 @@ for (const [ticker, bars] of series) {
     bars[i].stLine = m.stLine;
 
     if (m.trend === 1 && m.stLine !== null && m.stLine > 0) {
-      const slTick = floorToIdxTick(m.stLine, 1);
-      bars[i].slTickPrice = slTick;
-      bars[i].slRiskPct = bars[i].close > 0 ? ((slTick - bars[i].close) / bars[i].close) * 100 : null;
+      const d = stDistance(bars[i].close, m.stLine);
+      bars[i].slTickPrice = d.slTick;
+      bars[i].slRiskPct = d.riskPct;
     }
   }
 }
@@ -368,7 +337,7 @@ for (const today of simDates) {
     }
 
     const execPrice = bar.open;
-    const entryAutoSl = calcAutoSl(order.rawStLine, execPrice, SL_MODE, order.entryAtr);
+    const entryAutoSl = initialSl(order.rawStLine, execPrice, order.entryAtr, P);
     if (execPrice <= entryAutoSl) continue;
 
     const maxAffordableAlloc = Math.min(order.targetAllocRp, cash / (1 + FEE_BUY));
@@ -422,7 +391,7 @@ for (const today of simDates) {
     const floatingPct = ((bar.close - pos.buyPrice) / pos.buyPrice) * 100;
 
     // 3b. Cek TP Bertahap 50% (Lonjakan harian >= +12% atau floating profit >= +15%)
-    if (!pos.partialTpDone && pos.remainingLots >= 2 && (dailyJumpPct >= 12 || floatingPct >= 15)) {
+    if (!pos.partialTpDone && pos.remainingLots >= 2 && partialTpTriggered(dailyJumpPct, floatingPct, P)) {
       const sellLots = Math.floor(pos.remainingLots / 2);
       const netPartial = sellLots * 100 * bar.close * (1 - FEE_SELL);
       cash += netPartial;
@@ -434,84 +403,59 @@ for (const today of simDates) {
       const startIdx = Math.max(0, bar.idx - 2);
       let low3 = Infinity;
       for (let k = startIdx; k <= bar.idx; k++) low3 = Math.min(low3, tickerSeries[k].low);
-      const tightSl = floorToIdxTick(low3, 1);
+      const tightSl = tightSlAfterPartial(low3);
       if (tightSl > pos.activeSl) pos.activeSl = tightSl;
     }
 
-    // 3c. Evaluasi EOD untuk rencana besok pagi
-    const rawBearishFlip = bar.trend === -1 || (bar.stLine !== null && bar.close < bar.stLine);
-    pos.belowStStreak = rawBearishFlip ? pos.belowStStreak + 1 : 0;
-
-    // Khusus two_day_flip: butuh 2 hari berturut-turut di bawah ST (kecuali rugi sudah <= -5%)
-    const isBearishFlip =
-      SL_MODE === "two_day_flip"
-        ? pos.belowStStreak >= 2 || (rawBearishFlip && floatingPct <= -5.0)
-        : rawBearishFlip;
-
-    const isTimeStop = pos.holdingBars >= 20 && floatingPct < 4.0;
-
-    if (isBearishFlip) {
-      pendingExits.push({ ticker, reason: "BEARISH_FLIP" });
-    } else if (isTimeStop) {
-      pendingExits.push({ ticker, reason: "TIME_STOP" });
-    } else if (bar.stLine !== null) {
-      let candidateSl = pos.activeSl;
-
-      if (SL_MODE === "baseline" || SL_MODE === "buf1" || SL_MODE === "buf15") {
-        candidateSl = calcAutoSl(bar.stLine, pos.buyPrice, SL_MODE);
-      } else if (SL_MODE === "eod_hybrid" || SL_MODE === "two_day_flip") {
-        const beThresh = SL_MODE === "two_day_flip" ? 8 : 10;
-        if (floatingPct >= beThresh) {
-          candidateSl = Math.max(candidateSl, floorToIdxTick(pos.buyPrice * 1.005, 0));
-        }
-      } else if (SL_MODE === "early_be6") {
-        if (floatingPct >= 6) {
-          candidateSl = Math.max(candidateSl, floorToIdxTick(pos.buyPrice * 1.005, 0));
-        }
-      } else if (SL_MODE === "ratchet_lock") {
-        if (floatingPct >= 20) {
-          candidateSl = Math.max(candidateSl, floorToIdxTick(pos.buyPrice * 1.12, 0));
-        } else if (floatingPct >= 12) {
-          candidateSl = Math.max(candidateSl, floorToIdxTick(pos.buyPrice * 1.06, 0));
-        } else if (floatingPct >= 6) {
-          candidateSl = Math.max(candidateSl, floorToIdxTick(pos.buyPrice * 1.005, 0));
-        }
-      } else if (SL_MODE === "atr_chandelier") {
-        const curAtr = bar.metrics ? (bar.metrics.atrPct / 100) * bar.close : 0;
-        if (curAtr > 0) {
-          const chandSl = floorToIdxTick(pos.highestClose - 3.0 * curAtr, 0);
-          candidateSl = Math.max(candidateSl, chandSl);
-        }
-      }
-
-      if (candidateSl > pos.activeSl) {
-        pos.activeSl = candidateSl;
-      }
+    // 3c. Evaluasi EOD untuk rencana besok pagi (aturan keluar & geser SL ada di src/lib/sop.ts)
+    const eod = evaluateEod(
+      {
+        buyPrice: pos.buyPrice,
+        activeSl: pos.activeSl,
+        holdingBars: pos.holdingBars,
+        belowStStreak: pos.belowStStreak,
+        highestClose: pos.highestClose,
+      },
+      { close: bar.close, trend: bar.trend, stLine: bar.stLine, atrPct: bar.metrics ? bar.metrics.atrPct : null },
+      P
+    );
+    pos.belowStStreak = eod.belowStStreak;
+    if (eod.exit) {
+      pendingExits.push({ ticker, reason: eod.exit });
+    } else {
+      pos.activeSl = eod.newActiveSl;
     }
   }
 
   // 4. SCREENER EOD: Kumpulkan Kandidat Beli Besok Pagi sesuai 5 Filter Wajib SOP
   const ihsgTrend = regimeByDate.get(today) ?? 1;
   const ihsgBullish = ihsgTrend === 1;
-  const targetAllocRp = ihsgBullish ? BASE_ALLOC : BASE_ALLOC * 0.5;
+  const targetAllocRp = allocationRp(BASE_ALLOC, ihsgBullish, P);
 
   const candidates: PendingBuy[] = [];
   for (const [ticker, bar] of todayMap) {
     if (openPositions.has(ticker)) continue;
-    if (bar.volume <= 0 || !bar.eligible || bar.trend !== 1 || !bar.metrics || bar.stLine === null) continue;
-    if ((bar.score ?? 0) < 86) continue;
-    if (bar.slTickPrice === null || bar.slRiskPct === null || bar.slRiskPct < -8.0) continue;
-
-    // Usia tren ideal 5 - 40 bar (hindari entry dini 1-4 bar dan tren terlalu tua > 40 bar)
-    const barsInTrend = bar.metrics.barsInTrend;
-    if (barsInTrend < 5 || barsInTrend > 40) continue;
+    const pick = isTopPick(
+      {
+        volume: bar.volume,
+        eligible: bar.eligible,
+        trend: bar.trend,
+        hasMetrics: bar.metrics !== null,
+        stLine: bar.stLine,
+        score: bar.score,
+        slRiskPct: bar.slRiskPct,
+        barsInTrend: bar.metrics ? bar.metrics.barsInTrend : null,
+      },
+      P
+    );
+    if (!pick || !bar.metrics || bar.stLine === null) continue;
 
     const entryAtr = (bar.metrics.atrPct / 100) * bar.close;
 
     candidates.push({
       ticker,
       score: bar.score!,
-      maxBuyLimit: floorToIdxTick(bar.close * 1.015, 0),
+      maxBuyLimit: entryLimitPrice(bar.close, P),
       rawStLine: bar.stLine,
       entryAtr,
       targetAllocRp,
@@ -604,12 +548,12 @@ const report: string[] = [
   "# Hasil Simulasi Portofolio SOP ANS Screener",
   "",
   "## 1. Parameter Simulasi",
-  `- **Mode Stop Loss:** **${SL_MODE_LABELS[SL_MODE] ?? SL_MODE}**`,
+  `- **Mode Stop Loss:** **${VARIANT.label}**`,
   `- **Periode Uji:** ${simDates[0]} s/d ${simDates[simDates.length - 1]} (${simDates.length} hari bursa)`,
   `- **Modal Awal:** ${fmtRp(INITIAL_CAPITAL)}`,
-  `- **Alokasi per Saham:** ${fmtRp(BASE_ALLOC)} (IHSG Bullish) / ${fmtRp(BASE_ALLOC * 0.5)} (IHSG Bearish) · Maks posisi aktif: ${MAX_POSITIONS}`,
-  `- **Aturan Entry:** Skor ≥ 86, Risiko SL ≤ -8,0%, Usia Tren 5–40 bar, Limit Beli Maks +1,5% (Anti-FOMO)`,
-  `- **Aturan Exit & TP:** Auto-SL Intraday (${SL_MODE}), Trailing SL, TP Parsial 50% (+12% harian / +15% total), Time-Stop 20 bar (< +4%)`,
+  `- **Alokasi per Saham:** ${fmtRp(BASE_ALLOC)} (IHSG Bullish) / ${fmtRp(BASE_ALLOC * P.alloc.bearishFactor)} (IHSG Bearish) · Maks posisi aktif: ${MAX_POSITIONS}`,
+  `- **Aturan Entry:** Skor ≥ ${P.entry.minScore}, Risiko SL ≤ -${P.entry.maxStDistPct.toFixed(1).replace(".", ",")}%, Usia Tren ${P.entry.ageMin}–${P.entry.ageMax} bar, Limit Beli Maks +${String(P.entry.maxGapUpPct).replace(".", ",")}% (Anti-FOMO)`,
+  `- **Aturan Exit & TP:** Auto-SL Intraday (${SL_MODE}), Trailing SL, TP Parsial 50% (+${P.exit.tpDailyPct}% harian / +${P.exit.tpTotalPct}% total), Time-Stop ${P.exit.timeStopBars} bar (< +${P.exit.timeStopMinPct}%)`,
   `- **Biaya Transaksi:** Beli ${(FEE_BUY * 100).toFixed(2)}% + Jual ${(FEE_SELL * 100).toFixed(2)}%`,
   "",
   "## 2. Kinerja Pertumbuhan Modal",

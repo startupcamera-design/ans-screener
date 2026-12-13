@@ -10,3 +10,8 @@ node_modules/
 dist/
 build/
 .DS_Store
+
+# Keluaran backtest baru (arsip lama ada di docs/backtest-archive/)
+/backtest-*/
+/syn/
+/synthetic/

@@ -1,0 +1,423 @@
+# MASTERPLAN ANS Screener
+
+Dokumen kontrol untuk perbaikan bertahap. Simpan di akar repo (`MASTERPLAN.md`). Setiap sesi kerja hanya mengerjakan **satu fase** (atau sebagian fase), lalu mencatat hasilnya di bagian **PROGRESS** di bawah. Dengan begitu sesi mana pun yang terputus (token habis, chat baru) bisa dilanjutkan tanpa kehilangan arah.
+
+Tanggal dibuat: 12 Des 2026 · Status: Fase 0, 1, dan 2 selesai di kode (tinggal tindakan pengguna, lihat PROGRESS), lanjut Fase 3.
+
+---
+
+## 0. Cara memakai dokumen ini
+
+**Prinsip kerja**
+1. Satu sesi = satu fase (atau beberapa tugas kecil dari satu fase). Jangan loncat fase.
+2. Setiap tugas punya ID (mis. `1.3`) dan kriteria selesai. Tugas selesai = dicentang di PROGRESS.
+3. Hasil tiap sesi dikirim sebagai **paket patch**: hanya file baru/berubah + `PATCH-faseN.md` berisi langkah penerapan (sama seperti pola `PATCH.md` yang sudah kamu pakai).
+4. Setiap sesi ditutup dengan: (a) `npm test` hijau, (b) PROGRESS diperbarui, (c) catatan **HANDOFF** 3–5 baris: apa yang sudah jadi, apa yang belum, file apa yang disentuh.
+5. Kalau token hampir habis di tengah tugas: selesaikan tugas yang sedang dikerjakan sampai titik aman (kode kompilasi, tes lulus), tulis HANDOFF, berhenti. Jangan meninggalkan file setengah jadi.
+
+**Template pembuka sesi baru** (tempel ke chat, lampirkan zip repo terbaru)
+```
+Lanjutkan MASTERPLAN.md ANS Screener. Baca dulu MASTERPLAN.md (bagian 0, 1, 2, PROGRESS)
+dan docs/CORE.md. Kerjakan Fase <N>, mulai dari tugas pertama yang belum dicentang.
+Jangan mengubah hal yang tercantum di "Inti yang dikunci". Akhiri dengan paket patch,
+PATCH-fase<N>.md, dan update PROGRESS + HANDOFF.
+```
+
+**Aturan agar semua fase nyambung**
+- **Pengguna memakai Windows (PowerShell).** Semua skrip dan tes harus lintas-platform: jangan memakai sintaks variabel lingkungan POSIX (`VAR=1 perintah`) di `package.json`, gunakan flag; `node --import` harus diberi URL `file://` (`pathToFileURL`), bukan path `C:\...`; tampilkan stderr subproses saat gagal.
+- Semua nama tabel, kolom, dan fungsi yang dipakai lintas fase sudah ditetapkan di **bagian 2 (Kontrak)**. Jangan ganti nama tanpa mencatatnya di PROGRESS.
+- Aturan Top Pick/SOP hanya boleh ada di **satu tempat** (`src/lib/sop.ts`, dibuat di Fase 1). Aplikasi, backtest, dan log sinyal semuanya mengimpor dari situ.
+- Setiap perubahan skor/aturan membawa **versi** (`SCORE_VERSION`, `RULE_VERSION`) supaya hasil lama tetap bisa dibandingkan.
+
+---
+
+## 1. Inti yang dikunci (tidak boleh berubah tanpa melewati Gerbang Adopsi Fase 8)
+
+Ini yang kamu minta dipertahankan. Detail lengkapnya disalin ke `docs/CORE.md` di Fase 0.
+
+| Komponen | Nilai saat ini |
+|---|---|
+| Supertrend | ATR 10, multiplier 1.5, sumber hl2, ATR = RMA (Wilder) |
+| Jendela hitung | 400 bar terakhir per ticker |
+| Filter keras skor | tren bullish dan rata-rata nilai transaksi 20 hari ≥ Rp 500 juta |
+| Bobot | proximity 18, trendQuality 28, trendAge 20, pullback 16, volume 18; rr/candle/relStrength = 0 (tetap dihitung untuk laporan IC) |
+| Penalti struktural | Varian D (di bawah EMA50 ×0,88; ret60 ≤ 0 ×0,92; flips60 ≥ 4 → ×0,93/0,85/0,75; ER30 < 0,18 non-base ×0,90) |
+| Top Pick (entry SOP) | skor ≥ 86, tren bullish, usia tren 5–40 bar, jarak ke garis Supertrend ≤ 8%, limit beli maks +1,5% dari close kemarin (batal bila gap up melewatinya) |
+| Alokasi | Skenario A: 25 slot, 4% modal per slot (Rp 40 juta pada modal Rp 1 miliar); IHSG bullish 100%, IHSG bearish 50% |
+| Exit SOP | **SL-7 (`two_day_flip`)**, rincian di 1.1 |
+| Biaya | beli 0,15% + jual 0,25% |
+| Format CSV harian | `Ticker, Date/Time, Open, High, Low, Close, Volume(Unit)`, baris `COMPOSITE` untuk IHSG |
+
+### 1.1 SOP final: Skenario A + SL-7 (`two_day_flip`)
+
+> Catatan penting: dugaan awal "eod_hybrid" ternyata **bukan** aturan yang kamu tulis. `eod_hybrid` (SL-3) mengunci breakeven di +10% dan keluar begitu close di bawah Supertrend (tanpa konfirmasi). Aturanmu (breakeven +8%, konfirmasi 2 hari) = **SL-7 `two_day_flip`**, yang di backtest juga paling baik. Default `--sl-mode` di `backtest-sop.ts` masih `eod_hybrid` dan harus diganti (tugas 0.1).
+
+| Komponen | Parameter | Eksekusi |
+|---|---|---|
+| Syarat entry | skor ≥ 86, bullish, usia 5–40 bar, jarak ST ≤ 8% | hanya tren yang sudah terkonfirmasi (bukan sinyal baru 1–4 bar) |
+| Anti-FOMO | limit beli maks +1,5% dari close | gap up di atas batas = order batal |
+| Alokasi | 25 slot × 4%; IHSG bearish dipangkas 50% | *(lihat catatan di Fase 8, kandidat f)* |
+| Proteksi awal | hard auto-SL −8,0% dari **harga beli**, dibulatkan ke fraksi BEI | dipasang begitu order match; tidak digeser tiap malam selama profit < +8% |
+| Breakeven lock | floating profit ≥ +8,0% | SL naik ke harga beli +0,5% |
+| TP parsial | lonjakan ≥ +12% sehari atau ≥ +15% total | jual 50% lot, SL sisa lot = 1 tick di bawah low 3 hari (bila lebih tinggi dari SL aktif) |
+| Sinyal keluar utama | close < Supertrend **2 hari berturut-turut** | hari ke-1 ditahan bila rugi masih > −5%; jual penuh besok pagi pada hari ke-2 (atau langsung di hari ke-1 bila rugi ≤ −5%) |
+| Time-stop | usia pegang ≥ 20 hari bursa dan profit < +4% | keluar untuk membebaskan slot |
+
+Dua angka "8%" berbeda artinya: **jarak ST ≤ 8%** adalah filter entry (dihitung dari garis Supertrend), sedangkan **SL −8%** adalah stop keras dari harga beli. Keduanya harus tetap terpisah di `sop.ts`.
+
+**Hasil acuan (backtest 13 Jun 2025 – 23 Nov 2026, modal Rp 1 miliar)**
+
+| Metrik | SL-7 `two_day_flip` | SL-3 `eod_hybrid` | Skenario A baseline (SL-0) |
+|---|---:|---:|---:|
+| Modal akhir | Rp 1,393 miliar (+39,3%) | Rp 1,355 miliar | Rp 1,339 miliar (+33,9%) |
+| CAGR | +25,9% | +23,6% | +22,5% |
+| Max drawdown | −7,9% | −7,2% | −6,1% |
+| Transaksi / win rate | 420 / 37,4% | 433 / 37,9% | 522 / 33,7% |
+| Profit factor / expectancy | 1,81 / +3,00% | 1,70 / +2,77% | 1,63 / +2,04% |
+| Rata-rata menang / kalah | +17,5% / −5,7% | +16,7% | +15,5% / −4,8% |
+
+Dua hal yang wajib diingat saat membaca angka ini:
+1. **Hampir semua keuntungan datang dari 2025:** +38,1% pada Jun–Des 2025, sedangkan 2026 (11 bulan, 223 transaksi) hanya **+0,84%**. Jadi sulit memastikan keunggulan ini masih berlaku sekarang; inilah alasan forward test (Fase 6) dan laporan per kuartal (Fase 8) diprioritaskan.
+2. **Hasil bertumpu pada pemenang besar:** 51% transaksi keluar lewat BEARISH_FLIP dengan rata-rata +8,96%, sementara 40% kena SL dengan rata-rata −4,1%. Satu transaksi terbaik (SRAJ +130%) sangat berpengaruh. Kerugian terbesar −13,05% (ASPR, 1 hari) menunjukkan stop bisa tembus saat gap.
+
+**Perlindungan teknis:** di Fase 0 dibuat *golden fixture* (keluaran skor, Supertrend, dan Top Pick untuk data referensi). Tes golden akan gagal kalau ada perubahan tak sengaja pada inti.
+
+---
+
+## 2. Kontrak antar-fase (skema yang akan dibangun)
+
+Semua migrasi berurutan, idempoten (`if not exists`), dan memberi `grant` sesuai pola 001–004.
+
+### 2.1 Tabel dan view
+
+| Migrasi | Isi | Dibuat di |
+|---|---|---|
+| `003_portfolio_and_flags.sql` | rekonstruksi: `portfolio_positions`, kolom `flips60`, `er30` di `screener_metrics`, view `screener_latest` diperbarui | Fase 1 |
+| `005_daily_scores.sql` | `daily_scores` | Fase 5 |
+| `006_signal_log.sql` | `signal_log`, `signal_outcomes` | Fase 6 |
+| `007_trade_journal.sql` | kolom tambahan di `portfolio_positions`, view `trade_stats` | Fase 7 |
+| `008_data_quality.sql` | `data_quality_flags`, kolom tambahan `upload_logs`, `ticker_meta` (opsional) | Fase 4 |
+| `009_strategy_lab.sql` | `strategy_variants`, `backtest_runs` | Fase 6B |
+| `010_lock_portfolio.sql` | cabut akses publik `portfolio_positions` (hanya service_role) | Fase 2 |
+| `011_rls_market_tables.sql` | RLS + policy baca + cabut hak tulis pada tabel pasar (opsional) | Fase 2 |
+
+> Nomor migrasi mengikuti urutan *file*, bukan urutan fase. Fase 4 membuat `008` lebih awal dari `005`; itu tidak masalah karena tiap file mandiri.
+
+**`daily_scores`** (PK: `ticker, date, score_version`)
+`total int, raw_total int, penalty_mult numeric, eligible bool, parts jsonb, close numeric, st_line numeric, sl_risk_pct numeric, bars_in_trend int, avg_value20 numeric, ihsg_trend smallint, rs numeric`
+
+**`signal_log`** (unik: `ticker, signal_date, score_version`). Isinya **seluruh pool kandidat** (eligible, bullish, skor ≥ 60), bukan hanya Top Pick, supaya varian dengan ambang berbeda bisa diuji dari sinyal yang sama.
+`id uuid, ticker, signal_date date, score_version text, tier text (TOP|POOL; TOP = lolos aturan champion), rule_version text, metrics jsonb, score int, close numeric, entry_limit numeric, sl_price numeric, sl_risk_pct numeric, bars_in_trend int, ihsg_trend smallint, created_at`
+
+**`signal_outcomes`** (PK: `signal_id, variant_id`; satu baris per sinyal per varian yang lolos filter entry varian itu)
+`variant_id text, status text (PENDING|DONE|SKIPPED), skipped_reason text, entry_date date, entry_price numeric, r5 numeric, r10 numeric, r20 numeric, mae numeric, mfe numeric, sim_exit_reason text, sim_exit_date date, sim_exit_price numeric, sim_pnl_pct numeric, bars_observed int, evaluated_at`
+
+**`strategy_variants`** (PK: `id text`)
+`label text, role text (CHAMPION|CHALLENGER|ARCHIVE), params jsonb (entry/exit/alokasi, lihat variants.ts), notes text, created_at`
+
+**`backtest_runs`** (PK: `id uuid`; unik: `variant_id, data_to, code_hash`)
+`variant_id text, label text, run_at timestamptz, data_from date, data_to date, n_files int, n_tickers int, summary jsonb, yearly jsonb, quarterly jsonb, exit_breakdown jsonb, equity jsonb, trades jsonb, source text (CLI|IMPORT), code_hash text`
+
+**`portfolio_positions`** (tambahan di Fase 7)
+`signal_id uuid null, planned_entry numeric, planned_sl numeric, planned_qty int, actual_exit numeric null, exit_reason text null, fees_rp numeric, r_multiple numeric, note text`
+
+**`data_quality_flags`**
+`id, ticker, date, type text (GAP_BARIS|LONJAKAN|DATA_HILANG|SPLIT_DICURIGAI|TICKER_HILANG), detail jsonb, resolved bool, created_at`
+
+### 2.2 Modul kode
+
+| Modul | Isi | Dibuat di |
+|---|---|---|
+| `src/lib/sop.ts` | konstanta SOP, `isTopPick()`, `buildEntryPlan()`, `SCORE_VERSION`, `RULE_VERSION` | Fase 1 |
+| `src/lib/pipeline.ts` | langkah pemrosesan malam (murni, dapat diuji) | Fase 4 |
+| `src/lib/quality.ts` | pendeteksi anomali data | Fase 4 |
+| `src/lib/forward.ts` | simulasi hasil sinyal dari bar setelahnya | Fase 6 |
+| `src/lib/journal.ts` | hitung R-multiple, slippage, ringkasan performa | Fase 7 |
+| `src/lib/variants.ts` | registry varian aturan (parameter deklaratif entry/exit/alokasi); satu-satunya sumber untuk backtest, forward test, dan aplikasi | Fase 1 |
+| `src/lib/stats.ts` | bootstrap CI, trimmed mean, uji berpasangan (dasar di 6B; walk-forward di Fase 8) | Fase 6B / 8 |
+| `src/lib/lab.ts` | scorecard ketahanan, perbandingan varian, pemantau perubahan pola | Fase 6B |
+
+### 2.3 Halaman dan API
+
+| Rute | Fungsi | Fase |
+|---|---|---|
+| `/admin/upload` | diperluas menjadi alur **Proses Malam** satu klik | 4 |
+| `/admin/health` | kesehatan data | 4 |
+| `/forward` | hasil forward test sinyal harian | 6 |
+| `/performance` | performa transaksi nyata vs backtest | 7 |
+| `/api/pipeline` | jalankan langkah pasca-upload secara berpotongan (offset/limit, pola `recompute`) | 4 |
+| `/api/portfolio` | GET (daftar, filter `status`/`ticker`), POST (tambah), PATCH (ubah SL / tutup posisi), DELETE; admin saja | 2 |
+| `/lab` | perbandingan backtest dan forward test antar varian, pemantau perubahan pola | 6B |
+| `/admin/backtests` + `/api/backtests` | impor hasil backtest (JSON) dari komputer lokal (admin saja) | 6B |
+
+---
+
+## 3. Fase-fase
+
+Estimasi ukuran: **S** ≈ setengah sesi, **M** ≈ satu sesi, **L** ≈ satu sesi penuh yang padat (boleh dibelah).
+
+### FASE 0 — Pembekuan & peta (S)
+Tujuan: mengunci apa yang sudah benar sebelum menyentuh apa pun.
+
+- [x] **0.1** *(SELESAI dan TERVERIFIKASI 12 Des 2026: backtest dijalankan ulang pada CSV riil, hasil identik dengan angka acuan: Rp 1.392.933.294, 420 transaksi, win rate 37,38%, PF 1,81, max DD −7,90%)* Buat `docs/CORE.md` dari bagian 1 dan 1.1 (SOP final = Skenario A + SL-7 `two_day_flip`, angka acuan sudah tercantum). Ganti default `--sl-mode` di `scripts/backtest-sop.ts` dari `eod_hybrid` menjadi `two_day_flip`, lalu **jalankan ulang** backtest dengan default baru dan pastikan hasilnya sama dengan tabel acuan (modal akhir Rp 1.392.933.294, 420 transaksi). Selisih berarti ada perubahan data/kode sejak laporan dibuat; catat penyebabnya.
+- [x] **0.2** Buat golden fixture: jalankan Supertrend + `computeMetrics` + `scoreMetrics` pada `tests/ref.json` dan data sintetis; simpan keluaran ke `tests/golden/*.json`. Tambah `tests/golden.test.ts`. Tambahkan juga golden untuk **simulasi SOP SL-7** pada data sintetis kecil (daftar transaksi dan modal akhir), supaya aturan exit tidak berubah diam-diam saat kode dipindah ke fungsi bersama di Fase 6.
+- [x] **0.3** Bersihkan dokumen: hapus penanda konflik `<<<<<<<` di README, samakan README dengan `config.ts` (Rp 500 juta, bobot terbaru, ATR 1.5), samakan `.env.example` dengan nama variabel yang dipakai kode.
+- [x] **0.4** Terapkan sisa `PATCH.md` (script `sop`, tes valuation di `npm test`), tambah link `/portfolio` di navigasi.
+- [x] **0.5** Pindahkan folder hasil backtest (`backtest-*`) ke `docs/backtest-archive/` dan masukkan ke `.gitignore` untuk output baru. Tambahkan `docs/backtest-archive/INDEX.md`: tabel ringkas "setelan → hasil → kesimpulan" supaya riwayat eksperimen tidak hilang.
+- [ ] **0.6** *(menunggu kamu: perintah ada di PATCH-fase0.md)* Buat git tag `baseline-v0` (atau salin zip) sebagai titik kembali.
+
+Selesai bila: README konsisten, golden test ada dan lulus, dokumen CORE terisi.
+
+### FASE 1 — Fondasi database & satu sumber kebenaran (M)
+Tujuan: skor di aplikasi = skor di backtest.
+
+- [x] **1.1** *(SELESAI: `supabase/migrations/003_portfolio_and_flags.sql` dari skema produksi; tinggal kamu jalankan)* Tulis `003_portfolio_and_flags.sql` dari kode yang ada (kolom `portfolio_positions` dibaca dari `PortfolioManager.tsx`). **Cek dulu skema Supabase-mu yang sebenarnya** (hasil `\d portfolio_positions` atau Table Editor), lalu samakan agar migrasi tidak bentrok dengan tabel yang sudah ada.
+- [x] **1.2** *(SELESAI: ada di 003; view di-drop dan dibuat ulang)* Perbarui view `screener_latest` agar memuat `flips60` dan `er30`.
+- [x] **1.3** *(SELESAI dengan satu sisa: `Screener.tsx` dan `PortfolioManager.tsx` masih menulis ulang filter Top Pick sendiri, walau nilai ambangnya sudah dari `SOP_BENCHMARK_CONFIG` yang kini diturunkan dari champion. Pemindahan ke `isTopPick()` ditunda ke tugas 9.4b karena perlu uji tampilan di browser. `portfolio-advisor.ts` TERNYATA sudah memakai aturan SL-7.)* Buat `src/lib/sop.ts`: pindahkan aturan Top Pick, rencana entry, dan **seluruh aturan exit SL-7** (hard SL −8%, breakeven +8% → +0,5%, TP parsial, konfirmasi 2 hari, time-stop) dari `backtest-sop.ts`, `PortfolioManager`/`portfolio-advisor`, dan `Screener.tsx` ke sini. Semua pemakai mengimpor dari modul ini. **Periksa juga** apakah `portfolio-advisor.ts` (saran aksi besok untuk posisi terbuka) sudah memakai aturan SL-7; kalau masih memakai aturan lama (mis. trailing ke garis Supertrend atau breakeven +10%), samakan.
+- [x] **1.4** *(SELESAI: `tests/sop.test.ts`, 250 titik, skor persis sama 100%, Top Pick identik)* Tes paritas: dari data referensi, skor via `computeMetrics → scoreMetrics` harus sama dengan skor via `metricsFromDb` (round trip lewat bentuk baris DB, termasuk pembulatan `rn()` di recompute).
+- [x] **1.5** *(SELESAI: `scripts/check-schema.ts` + `supabase/diagnostics/check_schema.sql`; skrip TS belum diuji ke Supabase asli, hanya parser env dan typecheck)* Skrip `scripts/check-schema.ts`: memeriksa tabel/kolom/view yang dibutuhkan ada di Supabase, memberi pesan jelas bila ada yang kurang.
+- [x] **1.6** *(SELESAI: 8 varian SL-0..SL-7, champion SL-7)* Buat `src/lib/variants.ts`: daftar varian aturan secara deklaratif, mis. `{ id, label, role, entry:{ minScore, maxStDistPct, ageMin, ageMax, maxGapUpPct }, exit:{ mode, hardSlPct, beTriggerPct, beLockPct, flipConfirmDays, tpDailyPct, tpTotalPct, timeStopBars, timeStopMinPct }, alloc:{ slots, bearishFactor } }`. Petakan SL-0 sampai SL-7 yang sudah ada (SL-7 = `CHAMPION`, lainnya `ARCHIVE`). `sop.ts` memakai varian CHAMPION; tidak boleh ada konstanta aturan di luar file ini.
+
+Selesai bila: tes paritas lulus; `check-schema` hijau; tidak ada aturan Top Pick yang terduplikasi.
+
+### FASE 2 — Keamanan (S–M)
+Temuan diagnostik: `portfolio_positions` memiliki policy "Allow all portfolio access" untuk `{public}` dan hak ALL untuk `anon` (siapa pun dengan kunci publik bisa membaca, mengubah, menghapus); RLS nonaktif pada stocks, prices, supertrend_daily, screener_metrics, upload_logs; tidak ada policy baca untuk stocks.
+
+- [x] **2.0** Hasil `check_schema.sql` blok A–D sudah diterima (lihat temuan di atas). Blok E (hak akses semua tabel) menunggu.
+- [x] **2.1** `/api/portfolio` GET/POST/PATCH/DELETE (`requireAdmin`), validasi di `src/lib/portfolio-api.ts` (diuji di `tests/portfolio-api.test.ts`).
+- [x] **2.2** `PortfolioManager`, `Screener`, dan `StockChart` tidak lagi mengakses `portfolio_positions` langsung; semuanya lewat `/api/portfolio` (`useAdmin().call`).
+- [x] **2.3** `supabase/migrations/010_lock_portfolio.sql` (cabut policy dan hak anon; portofolio hanya-admin) dan `011_rls_market_tables.sql` (opsional: RLS + policy baca + cabut hak tulis pada tabel pasar). **Urutan: 003 → deploy kode → 010 → (opsional) 011.**
+- [x] **2.4** `/portfolio` menampilkan kartu login (`AdminLoginCard`) bila belum masuk; Screener dan StockChart hanya menampilkan penanda posisi untuk admin yang login.
+- [x] **2.5** `/api/upload` menolak > 5.000 baris per request (klien mengirim 3.000).
+- [ ] **2.6** Uji penolakan: jalankan `npm run check:security` setelah 010 (dan 011). *Menunggu kamu.*
+
+Selesai bila: tidak ada tulis-data langsung dari browser (terpenuhi di kode) dan `check:security` melaporkan "Tidak ada celah kritis" setelah 010 dijalankan.
+
+### FASE 3 — Tes, tipe, dan CI (S–M)
+- [ ] **3.1** *(skor "ideal" sudah dibetulkan di Fase 0; sisanya: ubah menjadi tes monotonisitas/batas)* Perbaiki `metrics.test.ts` (skor "ideal" tidak lagi 100 sejak bobot berubah): ganti dengan tes monotonisitas dan batas, bukan angka persis.
+- [ ] **3.2** Tes untuk `sop.ts`, `csv.ts` (kasus tepi tanggal/ticker), dan `valuation.ts` lintas skenario.
+- [ ] **3.3** Aktifkan `tsc --noEmit` dan ESLint dasar; kurangi `any` di `lib/` terlebih dulu (UI menyusul di Fase 9).
+- [ ] **3.4** GitHub Actions: `npm ci`, `npm test`, `tsc --noEmit`, `next build`.
+- [ ] **3.5** Satu perintah `npm run verify` yang menjalankan semuanya.
+
+Selesai bila: `npm run verify` hijau lokal dan di CI.
+
+### FASE 4 — Proses Malam & kesehatan data (L)
+Karena data hanya dari CSV harian, di sinilah kualitas diamankan. Tujuan: satu klik setelah unggah, tanpa lupa langkah.
+
+- [ ] **4.1** `008_data_quality.sql` + `src/lib/quality.ts`. Deteksi: (a) tanggal CSV tidak berurutan/ganda/melompat > 1 hari bursa tanpa alasan, (b) jumlah ticker turun tajam dibanding hari sebelumnya, (c) lonjakan atau penurunan harga mencurigakan (mis. |close/prevClose − 1| > 35% dengan volume wajar → kemungkinan split/rights), (d) harga identik beruntun dan volume nol (saham beku), (e) OHLC tidak konsisten (sudah ada di `csv.ts`, dipakai ulang).
+- [ ] **4.2** `src/lib/pipeline.ts` + `/api/pipeline`: urutan langkah pasca-unggah, masing-masing berpotongan agar muat di batas 60 detik: `recompute → hitung skor → snapshot sinyal → evaluasi hasil sinyal → cek SL posisi terbuka`. Langkah yang belum ada ditandai "dilewati" dan diaktifkan oleh fase berikutnya (lihat kontrak).
+- [ ] **4.3** `UploadClient`: ubah menjadi alur bertahap dengan progres: Validasi file → Unggah → Proses → Ringkasan ("N ticker baru, M anomali, K Top Pick, X posisi dekat SL"). Tombol "Ulangi dari langkah gagal" (semua langkah idempoten).
+- [ ] **4.4** Halaman `/admin/health`: tanggal data terakhir, jumlah ticker per hari (grafik kecil), ticker stale, daftar `data_quality_flags` yang belum diselesaikan dengan tombol "tandai selesai / abaikan".
+- [ ] **4.5** Penanganan data terlewat: bila ada hari yang tidak diunggah, peringatkan dan jangan menghitung "umur sinyal" dari tanggal kalender; semua hitungan memakai **jumlah bar yang ada**.
+- [ ] **4.6** Ekspor cadangan: tombol di `/admin/health` mengunduh `prices` (CSV) agar ada salinan di luar Supabase.
+
+Selesai bila: unggah satu CSV → satu tombol → ringkasan; ticker anomali muncul di daftar; tes untuk `quality.ts`.
+
+### FASE 5 — Skor di server & performa (M)
+- [ ] **5.1** `005_daily_scores.sql`.
+- [ ] **5.2** Langkah pipeline "hitung skor": setelah `recompute` selesai untuk semua ticker, hitung persentil RS, skor semua ticker, dan simpan ke `daily_scores` dengan `SCORE_VERSION`. Rumus tetap memakai `scoreMetrics` yang ada.
+- [ ] **5.3** `Screener.tsx`, `StockChart.tsx`, `PortfolioManager.tsx` membaca skor dari `daily_scores` (bukan menghitung ulang di browser). Rincian bagian skor dari kolom `parts`.
+- [ ] **5.4** Tes paritas: skor server = skor `scoreMetrics` langsung pada data referensi.
+- [ ] **5.5** Ukur waktu muat halaman utama sebelum dan sesudah; catat di PROGRESS.
+
+Selesai bila: halaman utama tidak lagi menarik dan menghitung seluruh `screener_latest` di browser; paritas lulus.
+
+### FASE 6 — Log sinyal harian & forward test (M)
+Ini fitur yang paling bernilai untuk membuktikan screener di luar data yang dipakai untuk menyetelnya.
+
+- [ ] **6.1** `006_signal_log.sql`.
+- [ ] **6.2** Langkah pipeline "snapshot sinyal": setiap malam, simpan **seluruh pool kandidat** (eligible, bullish, skor ≥ 60) ke `signal_log` beserta metrik yang dibutuhkan (`metrics jsonb`: usia tren, jarak ST, harga, likuiditas, dsb). Tandai `tier = TOP` bagi yang lolos `isTopPick()` milik champion. Pool ini membuat semua varian (termasuk yang ambangnya berbeda) diuji dari **sinyal yang sama** (perbandingan berpasangan).
+- [ ] **6.3** `src/lib/forward.ts`: untuk setiap sinyal `PENDING` dan setiap varian aktif di `strategy_variants` (hanya sinyal yang lolos filter entry varian itu), ketika bar-bar berikutnya sudah ada, hitung entry (open t+1; batal bila gap > +1,5%), `r5/r10/r20`, MAE/MFE, dan simulasi exit SOP (stop, trailing, TP parsial, time-stop) memakai kode exit yang sama dengan `backtest-sop.ts` (ekstrak ke fungsi bersama).
+- [ ] **6.4** Halaman `/forward`: tabel sinyal beserta hasilnya; ringkasan per periode (jumlah, win rate, rata-rata, median, profit factor, rata-rata dengan 3 transaksi terbaik dikeluarkan); **bandingkan dengan angka backtest TEST** dan beri tanda status (di bawah/sesuai/di atas harapan, dengan rentang kepercayaan sederhana).
+- [ ] **6.5** Backfill: jalankan `scripts/backfill-signals.ts` agar log terisi dari riwayat (diberi flag `backfilled=true` dan tidak dihitung sebagai bukti forward asli).
+- [ ] **6.6** Tes: simulasi hasil sinyal pada data sintetis dengan hasil yang diketahui.
+
+Selesai bila: setelah satu kali Proses Malam, sinyal hari itu tercatat; sinyal lama otomatis terevaluasi ketika datanya cukup.
+
+### FASE 6B — Lab Strategi: banding backtest, forward test, dan pemantau perubahan pola (L, boleh dibelah)
+Tujuan: melihat dalam satu halaman aturan mana yang paling tahan uji, dan tahu lebih dini bila pola pasar berubah (kasus 2026 yang hanya +0,84% dibanding +38% di 2025). Backtest tetap dijalankan lokal (data CSV besar); hasilnya diimpor ke aplikasi. Forward test berjalan otomatis dari Proses Malam.
+
+- [ ] **6B.1** Migrasi `009_strategy_lab.sql` dan seed `strategy_variants`: champion SL-7; SL-0 sampai SL-6 sebagai `ARCHIVE`; **maksimal 4 challenger** (daftar di bawah). Pembatasan jumlah ini disengaja agar peluang menemukan "pemenang kebetulan" tetap kecil.
+- [ ] **6B.2** Refaktor `scripts/backtest-sop.ts`: baca varian dari `variants.ts` (`--variant <id>`), tambah `--all` (semua varian pada data yang sama) dan `--json` (satu `backtest-run.json` per varian + `index.json`). Hasil varian SL-7 harus sama dengan angka acuan (golden test).
+- [ ] **6B.3** Format `backtest-run.json`: `meta` (rentang data, jumlah file/ticker, hash kode, parameter varian), `summary`, `yearly`, `quarterly`, `exit_breakdown`, `equity` (harian), `trades` (daftar transaksi).
+- [ ] **6B.4** Impor: halaman `/admin/backtests` (unggah satu atau banyak JSON) → `/api/backtests` (admin) → `backtest_runs`. Idempoten menurut `variant_id + data_to + code_hash`. Alternatif lewat skrip `scripts/push-backtests.ts`.
+- [ ] **6B.5** `src/lib/stats.ts` (dasar) dan `src/lib/lab.ts`: metrik tambahan per varian: expectancy dan profit factor **tanpa 3 dan 5 transaksi terbaik**, rentang kepercayaan bootstrap (seed tetap agar hasil bisa diulang), jumlah kuartal positif dari seluruh kuartal, rasio CAGR/drawdown, dan **scorecard ketahanan** (lulus/gagal per kriteria, lihat di bawah).
+- [ ] **6B.6** `/lab` tab **Backtest**: tabel perbandingan semua varian (bisa diurutkan), kartu scorecard, kurva ekuitas bertumpuk (pilih varian), heatmap varian × kuartal, ukuran sampel, dan penanda "selisih belum signifikan" bila rentang kepercayaan dua varian saling tumpang-tindih.
+- [ ] **6B.7** `/lab` tab **Forward**: per varian dari `signal_outcomes`: jumlah sinyal, win rate, expectancy, profit factor, hasil tanpa outlier, dan perbandingan dengan rentang backtest variannya; selisih berpasangan terhadap champion pada sinyal yang sama.
+- [ ] **6B.8** `/lab` tab **Pola** (pemantau perubahan pola), semua ambang dapat diatur di `config.ts`:
+  - expectancy dan profit factor bergulir (20 dan 40 sinyal terakhir) dibanding rentang kepercayaan backtest;
+  - kepadatan sinyal (jumlah Top Pick per hari), breadth pasar, sebaran skor kandidat, dan porsi alasan exit (SL vs flip bearish vs time-stop);
+  - status **HIJAU / KUNING / MERAH** disertai tindakan yang disarankan sebagai panduan (mis. tetap / kurangi ukuran posisi / tahan entry baru sampai pulih). Usulan awal: KUNING bila expectancy bergulir 40 sinyal di bawah batas bawah rentang backtest; MERAH bila expectancy < 0 dan profit factor < 1 pada 40 sinyal, atau drawdown live melewati 1,5× drawdown backtest.
+- [ ] **6B.9** (opsional) Replay portofolio: jalankan mesin portofolio 25 slot dari backtest pada pool sinyal dan harga periode forward untuk tiap varian, agar kurva ekuitas forward bisa dibandingkan langsung dengan backtest (slot terbatas, alokasi bearish 50%).
+- [ ] **6B.10** Champion/challenger: tombol "promosikan" (admin) hanya aktif bila syarat promosi terpenuhi; setiap promosi atau penolakan dicatat di `docs/EXPERIMENTS.md` dan `docs/CORE.md`.
+- [ ] **6B.11** Tes: hasil varian SL-7 pada data sintetis (golden), bootstrap deterministik, scorecard pada dua varian contoh.
+
+**Scorecard ketahanan** (menggantikan "pilih yang return atau win rate-nya tertinggi")
+Return dan win rate saja menyesatkan: SL-7 menang dengan win rate 37% tetapi profit factor 1,81, dan return mudah ditarik oleh satu transaksi besar. Setiap varian diperiksa pada:
+1. Jumlah transaksi ≥ 300.
+2. Expectancy dan profit factor **setelah 3 transaksi terbaik dikeluarkan** masih positif (PF > 1,2).
+3. Positif pada **sedikitnya separuh dari kuartal** yang ada.
+4. Drawdown portofolio ≤ 10% dan rasio CAGR/drawdown dilaporkan.
+5. **Uji dataran (plateau):** varian tetangga (skor ambang ±4, breakeven ±2%, konfirmasi flip 1/2/3 hari) hasilnya mirip. Satu puncak yang tajam di antara tetangga yang buruk adalah tanda kebetulan.
+6. Rentang kepercayaan expectancy tidak melewati nol.
+Hasilnya ditampilkan sebagai daftar lulus/gagal, bukan satu angka gabungan, supaya alasan sebuah varian unggul bisa dibaca.
+
+**Calon challenger awal** (kecil, masuk akal secara logika perdagangan, bukan hasil mencari angka terbaik)
+| ID | Perubahan dari SL-7 | Yang diuji |
+|---|---|---|
+| `c1_nogocap` | tambah filter harga minimum dan abaikan saham yang harganya hampir tidak bergerak | apakah median −0,40% (sinyal tak bergerak) menurunkan kualitas |
+| `c2_flatalloc` | alokasi 100% juga saat IHSG bearish | apakah pemangkasan 50% berguna (Top Pick tampak sama bagusnya di dua rezim) |
+| `c3_wideage` | usia tren 3–60 bar | seberapa sensitif hasil terhadap batas usia |
+| `c4_breadth` | tahan entry baru bila persentase saham bullish di bawah ambang | apakah filter kondisi pasar membantu melewati periode seperti 2026 |
+
+**Syarat promosi challenger → champion**
+- ≥ 60 sinyal forward berpasangan (±2–3 bulan bursa) **dan** lolos scorecard backtest;
+- selisih expectancy berpasangan terhadap champion positif dan rentang kepercayaannya tidak lebih buruk dari champion;
+- drawdown forward tidak lebih buruk;
+- dicatat di `docs/EXPERIMENTS.md`.
+
+Selesai bila: dua varian (champion dan satu challenger) hasil backtest-nya bisa diimpor dan dibandingkan di `/lab`; forward test per varian terisi dari Proses Malam; tab Pola menampilkan status.
+
+### FASE 7 — Pelacak transaksi nyata (M)
+- [ ] **7.1** `007_trade_journal.sql` (kolom tambahan, view `trade_stats`).
+- [ ] **7.2** Saat membuka posisi dari Top Pick, tautkan ke `signal_log.id`. Catat rencana (`planned_entry`, `planned_sl`, `planned_qty`) dan realisasi.
+- [ ] **7.3** Saat menutup posisi: alasan exit (SL / trailing / TP / time-stop / manual), biaya aktual, catatan.
+- [ ] **7.4** `src/lib/journal.ts`: hitung **R-multiple**, slippage entry (aktual vs rencana), slippage exit, durasi tahan, kepatuhan aturan (apakah exit sesuai SOP atau manual).
+- [ ] **7.5** Halaman `/performance`: kurva ekuitas dari transaksi nyata, win rate, expectancy, profit factor, rata-rata R, distribusi R, **perbandingan dengan hasil simulasi sinyal yang sama** (selisih = biaya eksekusi dan disiplin), serta daftar transaksi manual yang menyimpang dari SOP.
+- [ ] **7.6** Monitor penyimpangan: peringatan bila expectancy transaksi nyata (n ≥ 30) berada di luar rentang kepercayaan backtest.
+
+Selesai bila: satu posisi dapat dibuka dari Top Pick, ditutup, dan muncul lengkap di `/performance` beserta pembandingnya.
+
+### FASE 8 — Penajaman skor, **research dulu, produksi belakangan** (L, boleh dibelah)
+Tidak ada perubahan skor produksi di fase ini kecuali lolos Gerbang Adopsi. Setiap eksperimen dicatat di `docs/EXPERIMENTS.md` (hipotesis, setelan, hasil, keputusan) supaya kamu tahu berapa banyak hal yang sudah dicoba (makin banyak dicoba, makin besar peluang menemukan "pola" yang hanya kebetulan).
+
+**Alat**
+- [ ] **8.1** `src/lib/stats.ts`: bootstrap rentang kepercayaan, rata-rata terpangkas (tanpa N transaksi terbaik/terburuk), uji perbedaan antar kelompok yang memperhitungkan tumpang-tindih sinyal.
+- [ ] **8.2** **Walk-forward** di `scripts/backtest.ts`: bukan satu pembagian 70/30, tetapi beberapa lipatan berurutan (mis. 4 lipatan). Laporan menampilkan kestabilan IC dan hasil Top Pick per lipatan.
+- [ ] **8.3** Uji dampak tiga artefak yang dikunci di `docs/CORE.md` bagian 7 (limit beli floating-point, breakeven lock, pembulatan mundur 1 tick) dengan menjalankan backtest versi "BEI-benar" sebagai varian terpisah. Realisme eksekusi: batas ARA/ARB (jual tidak bisa di harga stop jika ARB), slippage berbasis `atrPct` dan likuiditas, filter harga minimum, dan pengecualian saham dengan median return tepat sama dengan biaya (indikasi tidak bergerak).
+- [ ] **8.4** Laporan standar yang selalu memuat: hasil tanpa outlier, hasil **per kuartal** (kenapa 2026 hanya +0,84% dibanding +38% di 2025?), hasil per rezim IHSG, dan ukuran sampel efektif.
+
+**Kandidat penajaman (hanya butuh OHLCV)**
+Urutan berdasarkan perkiraan nilai/risiko:
+
+| # | Ide | Alasan | Catatan |
+|---|---|---|---|
+| a | Filter harga minimum & saham "beku" | median −0,40% menunjukkan banyak sinyal tak bergerak | paling murah, risiko overfitting rendah |
+| b | Skor kalibrasi → probabilitas empiris | tampilkan "skor 86+ historis: capai target X%, kena stop Y% (n=…)" bukan hanya angka | murni tampilan, tidak mengubah inti |
+| c | Risiko gap & ARA/ARB per saham | bagian dari 8.3 | memperbaiki ekspektasi, bukan skor |
+| d | Konsentrasi: batas jumlah posisi per kelompok korelasi | tanpa data sektor, kelompokkan dengan korelasi return 60 hari | berguna untuk portofolio, bukan skor |
+| e | Pemetaan sektor manual (`ticker_meta`) | kamu isi sekali untuk emiten yang sering muncul | opsional, bisa bertahap |
+| f | Konteks pasar yang diuji ulang | Top Pick hampir sama bagusnya di IHSG bullish dan bearish (+4,9% vs +4,7% rata-rata 10 hari), jadi pemotongan alokasi 50% saat bearish belum terbukti | uji, lalu putuskan |
+| j | Mengapa 2026 melemah | cari tahu apakah penyebabnya rezim pasar, jumlah sinyal, atau kualitas sinyal menurun | diagnosis dulu, belum perubahan aturan |
+| g | Breadth sebagai filter, bukan hanya banner | persentase saham bullish sudah dihitung | uji di walk-forward |
+| h | Kompresi volatilitas / rentang sempit sebelum sinyal | OHLCV cukup | kandidat fitur baru, uji bobot kecil |
+| i | Analisis kegagalan: tandai alasan SL kena (gap, whipsaw, tren lemah) | belajar dari transaksi nyata dan sinyal gagal | masukan untuk penalti baru |
+
+**Gerbang Adopsi** (sebuah perubahan masuk produksi hanya jika semuanya terpenuhi):
+1. Lebih baik di **≥ 3 dari 4 lipatan** walk-forward, bukan hanya di rata-rata.
+2. Tetap lebih baik setelah N transaksi terbaik dikeluarkan.
+3. Tetap lebih baik setelah biaya dan slippage realistis.
+4. Perubahan parameter sedikit dan masuk akal secara logika perdagangan (bukan sekadar angka yang kebetulan bagus).
+5. Dijalankan dulu dalam **mode bayangan**: `SCORE_VERSION` baru dihitung berdampingan di `daily_scores` dan dicatat di forward test, minimal **60 sinyal / ±8 minggu**, sebelum menggantikan versi lama. Varian aturan (bukan hanya versi skor) dikelola sebagai challenger di `/lab` (Fase 6B).
+6. Keputusan dicatat di `docs/EXPERIMENTS.md` dan `docs/CORE.md` diperbarui dengan versi baru.
+
+Selesai bila: alat 8.1–8.4 ada, laporan walk-forward untuk skor saat ini sudah terbit, dan setiap kandidat punya keputusan (adopsi / tolak / tunda) beserta alasan.
+
+### FASE 9 — Rapikan UI dan pengalaman pakai (L, boleh dibelah)
+Dikerjakan setelah semua fungsi jalan, agar perapian tidak merusak fitur yang masih berubah. **Perilaku tidak boleh berubah**; ini refactor.
+
+- [ ] **9.1** Pecah `Screener.tsx` (±1.550 baris) menjadi: `ScreenerFilters`, `ScreenerTable`, `ScreenerCards`, `useScreenerData`, `screener-presets.ts`.
+- [ ] **9.2** Pecah `PortfolioManager.tsx` (±1.600 baris) dan `portfolio-advisor.ts` (±1.300 baris) menjadi modul-modul kecil per tanggung jawab (posisi, aksi besok, preferensi risiko, kalkulator).
+- [ ] **9.3** Konsistensi: komponen status kosong/loading/error yang sama di semua halaman; hilangkan `any` di komponen.
+- [ ] **9.4b** Pindahkan filter Top Pick di `Screener.tsx` (`morningBuyCandidates`, `isWideSt`, `isIdealAge`) dan `PortfolioManager.tsx` ke `isTopPick()` dari `sop.ts`, dengan uji tampilan di browser (sisa dari tugas 1.3).
+- [ ] **9.4** Pastikan Top Pick tampil seragam di Screener, detail saham, dan Portofolio (satu komponen `EntryPlanCard`, sumber data `sop.ts`).
+- [ ] **9.5** Aksesibilitas dasar dan cek tampilan mobile untuk halaman baru (`/forward`, `/performance`, `/admin/health`).
+- [ ] **9.6** Tes golden dan paritas harus tetap hijau tanpa perubahan angka.
+
+Selesai bila: tidak ada file komponen > ±500 baris, `npm run verify` hijau, tampilan tidak berubah kecuali yang disengaja.
+
+### FASE 10 — Dokumentasi akhir & serah terima (S)
+- [ ] **10.1** README baru: arsitektur, alur malam, penjelasan skor, daftar halaman, cara membaca `/forward` dan `/performance`.
+- [ ] **10.2** `docs/RUNBOOK.md`: rutinitas harian (unggah → Proses Malam → baca Aksi Besok), mingguan (cek kesehatan data, ekspor cadangan), bulanan (tinjau forward test dan penyimpangan).
+- [ ] **10.3** `docs/CORE.md` final dengan versi skor/aturan aktif dan hasil acuan.
+- [ ] **10.4** Checklist rilis dan prosedur pemulihan (restore dari CSV cadangan, jalankan ulang migrasi dari nol di project Supabase kosong dan buktikan berhasil).
+- [ ] **10.5** Hapus `PATCH.md` dan `PATCH-fase*.md` yang sudah diterapkan atau arsipkan ke `docs/patches/`.
+
+Selesai bila: project Supabase kosong + README + migrasi 001–008 + upload CSV contoh menghasilkan aplikasi yang jalan penuh.
+
+---
+
+## 4. Urutan dan ketergantungan
+
+```
+Fase 0 → Fase 1 → Fase 2 ┐
+                 → Fase 3 ┴→ Fase 4 → Fase 5 → Fase 6 → Fase 6B → Fase 7 → Fase 8 → Fase 9 → Fase 10
+```
+- Fase 2 dan 3 boleh bertukar urutan, tetapi keduanya harus selesai sebelum Fase 4.
+- Fase 6 butuh 4 dan 5. Fase 6B butuh 1.6 (variants) dan 6. Fase 7 butuh 6 (tautan `signal_id`).
+- Bagian backtest dari 6B (6B.2–6B.6) tidak bergantung pada forward test, jadi bisa dikerjakan lebih awal bila ingin langsung melihat perbandingan varian.
+- Fase 8 sebagian bisa dikerjakan lebih awal (alat 8.1–8.2 tidak bergantung ke fase lain), namun **jangan mengadopsi** perubahan skor sebelum Fase 6 berjalan.
+- Forward test butuh waktu berjalan. Semakin cepat Fase 6 selesai, semakin cepat bukti terkumpul. Jika ingin dipercepat, kerjakan Fase 0 → 1 → 4 → 5 → 6 lebih dulu, lalu 2, 3, 7.
+
+---
+
+## 5. Risiko yang dijaga
+
+| Risiko | Pencegahan |
+|---|---|
+| Inti berubah tanpa sengaja saat refactor | golden test (Fase 0), paritas (Fase 1, 5) |
+| Skor di layar berbeda dari yang diuji | `sop.ts` dan `scoreMetrics` satu sumber; tes paritas |
+| Tersandung hasil backtest yang kebetulan bagus | Gerbang Adopsi, walk-forward, mode bayangan, `EXPERIMENTS.md` |
+| Data CSV salah/terlewat merusak sinyal | Fase 4: validasi, anomali, hitung berdasarkan bar |
+| Split/rights menghasilkan sinyal palsu | detektor lonjakan + status "dicurigai" di Fase 4 |
+| Data pribadi (portofolio) terbuka | Fase 2 |
+| Sesi terputus di tengah jalan | tugas kecil beridentitas, HANDOFF, paket patch, idempoten |
+| Kehilangan data | ekspor cadangan (4.6), prosedur pemulihan (10.4) |
+
+---
+
+## PROGRESS
+
+Perbarui bagian ini di akhir setiap sesi.
+
+| Fase | Status | Tanggal | Catatan |
+|---|---|---|---|
+| 0 | **selesai kecuali 0.6** (tag `baseline-v0`, tindakan pengguna) | 12 Des 2026 | `npm test` hijau (lib, metrik, valuation, golden). Uji mutasi: mengubah bobot proximity 18→17 membuat golden gagal. |
+| 1 | **selesai kecuali 3 tindakan pengguna** (jalankan 003, `check_schema`, kirim hasil blok C dan D) | 12 Des 2026 | `npm test` hijau (lib, metrik, valuation, SOP + paritas, golden 8 mode). Refaktor backtest-sop ke `sop.ts` menghasilkan transaksi dan ekuitas identik di 8 mode (sha golden sama). |
+| 2 | **selesai di kode; menunggu 3 tindakan pengguna** (deploy, jalankan 010, `check:security`) | 12 Des 2026 | `npm test` hijau (+ `portfolio-api`). UI tidak dapat dijalankan di lingkungan pengembangan; hanya diperiksa sintaksnya. |
+| 3 | belum | | |
+| 4 | belum | | |
+| 5 | belum | | |
+| 6 | belum | | |
+| 6B | belum | | |
+| 7 | belum | | |
+| 8 | belum | | |
+| 9 | belum | | |
+| 10 | belum | | |
+
+### HANDOFF terakhir
+**Fase 0 (12 Des 2026).** Selesai: `docs/CORE.md`; `tests/golden.test.ts` + `tests/golden/*.json` (konstanta inti, Supertrend/skor pada ref.json, simulasi SOP 3 mode pada data sintetis); README + `.env.example` + `.gitignore` disinkronkan; `package.json` (script `sop`, `backtest:sop`, `test` + valuation + golden); link nav Portofolio; arsip backtest ke `docs/backtest-archive/` + `INDEX.md`; default `--sl-mode` = `two_day_flip`; tes `metrics.test.ts` yang gagal diperbaiki.
+**Fase 1 (12 Des 2026).** Selesai: 003 (portfolio_positions, flips60/er30, view dengan dua kolom itu), `src/lib/variants.ts` (8 varian), `src/lib/sop.ts` (tick BEI, Top Pick, entry, SL awal, evaluasi EOD, TP parsial), `backtest-sop.ts` direfaktor memakainya (golden 8 mode identik), `portfolio-advisor.ts` mengekspor ulang dari `sop.ts`, `StockChart.tsx` memakai `entryLimitPrice`, `tests/sop.test.ts` (aturan + paritas aplikasi↔backtest 250/250), `scripts/check-schema.ts`, `supabase/diagnostics/check_schema.sql`, golden diperluas ke 8 mode. Temuan: advisor sudah memakai aturan SL-7; tiga artefak perilaku dikunci (CORE bagian 7).
+Belum: pengguna menjalankan 003 + diagnostik dan mengirim hasil blok C dan D; sisa 1.3 (Screener/PortfolioManager) ditunda ke 9.4b. File disentuh: lihat `PATCH-fase1.md`. Untuk Fase 2: kebutuhan `check_schema.sql` blok C dan D; tulis-data portofolio lewat `/api/portfolio` memakai pola `/api/watchlist`.
+
+**Fase 1b (12 Des 2026).** Dari hasil Windows pengguna: (1) `tests/golden.test.ts` gagal karena `--import` diberi path `C:\...` (harus URL file://); diperbaiki + stderr subproses ditampilkan + `test:golden:update` memakai flag `--update` (bukan sintaks env var POSIX). (2) `check:schema` salah melaporkan "kolom kurang" padahal penyebabnya hak akses (service_role belum punya GRANT pada portfolio_positions dan view screener_latest); skrip kini menampilkan error asli dan 003 menambahkan grant service_role.
+**Fase 2 (12 Des 2026).** Selesai: `/api/portfolio`, `src/lib/portfolio-api.ts` + tes, `AdminLoginCard`, PortfolioManager/Screener/StockChart lewat API, batas upload, migrasi 010 dan 011, `scripts/check-security.ts`, `scripts/env.ts`. Belum: pengguna deploy kode, jalankan 010 (setelah deploy), jalankan `npm run check:security`, kirim hasil blok E `check_schema.sql`. Untuk Fase 3: `tsc` global tersedia di lingkungan pengembangan tetapi paket React/Next tidak, jadi tugas 3.3 harus dijalankan di mesin pengguna.
+
+Terverifikasi (Fase 0): rerun backtest SL-7 pada CSV riil menghasilkan angka identik dengan acuan (Rp 1.392.933.294 / 420 transaksi), sehingga kode dan data saat ini konsisten dengan laporan lama. Belum: 0.6 tag `baseline-v0` (tindakan pengguna).
+File disentuh: lihat `PATCH-fase0.md` bagian B. Catatan untuk Fase 1: migrasi 003 hilang (butuh skema Supabase aktual dari pengguna: hasil `\d portfolio_positions` / Table Editor), `portfolio-advisor.ts` perlu diperiksa terhadap aturan SL-7, `backtest-sop.ts` adalah satu-satunya tempat aturan exit SL-7 saat ini.
+
+### Keputusan yang sudah diambil
+- 12 Des 2026: SOP final = Skenario A (25 slot × 4%) + SL-7 `two_day_flip` (BE +8%, konfirmasi 2 hari). Bukan `eod_hybrid`.
+
+- 12 Des 2026: dibuat halaman `/lab` (Fase 6B) untuk membandingkan semua varian backtest dan forward test, plus pemantau perubahan pola. Hasil backtest tetap dijalankan lokal lalu diimpor sebagai JSON.
+
+- 12 Des 2026 (Fase 1): migrasi 003 pada database BARU membuat `portfolio_positions` dengan RLS aktif tanpa policy publik (aman secara bawaan); pada database yang sudah berjalan hak akses tidak diubah.
+- 12 Des 2026 (Fase 1): tiga artefak perilaku (limit beli floating-point, breakeven lock backtest vs UI, pembulatan mundur 1 tick) SENGAJA dikunci agar hasil acuan tidak bergeser; dicatat di `docs/CORE.md` bagian 7 dan diuji di tugas 8.3.
+
+- 12 Des 2026 (Fase 2): **portofolio hanya-admin** (baca dan tulis lewat `/api/portfolio`); pengunjung biasa tidak melihat penanda posisi di Screener/StockChart. Alasan: temuan diagnostik menunjukkan data posisi terbuka untuk siapa pun dengan kunci publik.
+
+_(tambahkan keputusan berikutnya di sini)_
+
+### Perubahan pada kontrak (bagian 2)
+- Fase 1: id varian memakai pola `sl0_baseline` … `sl7_two_day_flip` (champion). Fungsi di `sop.ts`: `isTopPick`, `stDistance`, `entryLimitPrice`, `allocationRp`, `initialSl`, `buildEntryPlan`, `evaluateEod`, `partialTpTriggered`, `tightSlAfterPartial`, `floorToIdxTick` (UI, sadar fraksi BEI), `floorToIdxTickBt` (backtest). `evaluateEod` dan `initialSl` menjadi dasar `forward.ts` (Fase 6).

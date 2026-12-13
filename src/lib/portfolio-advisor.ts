@@ -1,38 +1,17 @@
 import type { VBar } from "./metrics";
 import type { STPoint } from "./supertrend";
 
-/** Patokan Resmi Hasil Optimasi Backtest (Skenario A + SL-7) */
-export const SOP_BENCHMARK_CONFIG = {
-  strategyName: "SOP ANS Screener · Skenario A + SL-7 (2-Day Flip Confirm)",
-  periodLabel: "2025-06-13 s/d 2026-11-23 (352 hari bursa)",
-  initialCapitalRp: 1_000_000_000,
-  maxPositions: 25,
-  allocBullishRp: 40_000_000,
-  allocBearishRp: 20_000_000,
-  minEntryScore: 86,
-  maxInitialSlRiskPct: -8.0,
-  idealTrendAgeRange: [5, 40] as const,
-  antiFomoMaxGapPct: 1.5,
-  hardStopLossPct: -8.0,
-  breakevenLockTriggerPct: 8.0,
-  breakevenLockTargetPct: 0.5,
-  bearishFlipConfirmDays: 2,
-  bearishFlipImmediateLossPct: -5.0,
-  partialTpDailyJumpPct: 12.0,
-  partialTpFloatingPct: 15.0,
-  timeStopBars: 20,
-  timeStopMinProfitPct: 4.0,
-  backtestMetrics: {
-    cagrPct: 25.94,
-    totalReturnPct: 39.29,
-    maxDrawdownPct: -7.9,
-    winRatePct: 37.38,
-    profitFactor: 1.81,
-    expectancyPct: 3.0,
-    avgWinPct: 17.52,
-    avgLossPct: -5.66,
-  },
-} as const;
+// Aturan SOP, fraksi BEI, dan parameter champion kini bersumber dari ./sop (dan ./variants).
+// Diekspor ulang agar impor yang ada di komponen UI tetap berlaku.
+import {
+  SOP_BENCHMARK_CONFIG,
+  calcBreakevenLockPrice,
+  calcHardSlPrice,
+  ceilToIdxTick,
+  floorToIdxTick,
+  getIdxTick,
+} from "./sop";
+export { SOP_BENCHMARK_CONFIG, calcBreakevenLockPrice, calcHardSlPrice, ceilToIdxTick, floorToIdxTick, getIdxTick };
 
 export type ExitReason =
   | "AUTO_SL"
@@ -123,48 +102,6 @@ export type PositionAdvice = {
   addOnReady: boolean;
   addOnSuggestedLots: number;
 };
-
-/** Aturan fraksi harga saham reguler BEI */
-export function getIdxTick(price: number): number {
-  if (price < 200) return 1;
-  if (price < 500) return 2;
-  if (price < 2000) return 5;
-  if (price < 5000) return 10;
-  return 25;
-}
-
-/** Bulatkan harga ke fraksi BEI sah terdekat ke bawah (dengan opsi kurangi N tick untuk buffer SL) */
-export function floorToIdxTick(price: number, subtractTicks = 0): number {
-  if (price <= 0) return 0;
-  let p = price;
-  for (let i = 0; i <= subtractTicks; i++) {
-    const tick = getIdxTick(p);
-    if (i === 0) {
-      p = Math.floor(p / tick) * tick;
-    } else {
-      const prevTick = getIdxTick(p - 1);
-      p = p - prevTick;
-    }
-  }
-  return Math.max(1, p);
-}
-
-/** Bulatkan harga ke fraksi BEI sah terdekat ke atas (untuk harga impas / target) */
-export function ceilToIdxTick(price: number): number {
-  if (price <= 0) return 0;
-  const tick = getIdxTick(price);
-  return Math.ceil(price / tick) * tick;
-}
-
-/** Hitung harga Hard Auto-SL awal (-8% dari harga beli sesuai SL-7) */
-export function calcHardSlPrice(buyPrice: number): number {
-  return floorToIdxTick(buyPrice * (1 + SOP_BENCHMARK_CONFIG.hardStopLossPct / 100), 0);
-}
-
-/** Hitung harga Breakeven Lock (+0.5% di atas harga beli setelah profit >= +8%) */
-export function calcBreakevenLockPrice(buyPrice: number): number {
-  return ceilToIdxTick(buyPrice * (1 + SOP_BENCHMARK_CONFIG.breakevenLockTargetPct / 100));
-}
 
 /** Pengaturan Modal, Manajemen Risiko & Batas Slot Portofolio (disimpan di localStorage) */
 export type TradingPrefs = {

@@ -28,7 +28,7 @@ export function useAdmin() {
   const logout = useCallback(() => db.auth.signOut(), [db]);
 
   const call = useCallback(
-    async (method: "POST" | "DELETE", url: string, body?: unknown) => {
+    async (method: "GET" | "POST" | "PATCH" | "DELETE", url: string, body?: unknown) => {
       const { data } = await db.auth.getSession();
       if (!data.session) throw new Error("Sesi login berakhir, silakan login ulang.");
       const res = await fetch(url, {

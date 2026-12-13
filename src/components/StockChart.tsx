@@ -5,6 +5,8 @@ import Link from "next/link";
 import { ColorType, CrosshairMode, LineStyle, createChart } from "lightweight-charts";
 import type { SeriesMarker, Time } from "lightweight-charts";
 import { fetchAll, supabaseBrowser } from "@/lib/supabase-browser";
+import { useAdmin } from "@/lib/use-admin";
+import { toPositionRow } from "@/lib/portfolio-api";
 import { INDEX_TICKER, MIN_AVG_VALUE, ST_MULT, ST_PERIOD } from "@/lib/config";
 import { supertrend } from "@/lib/supertrend";
 import { LEVEL_HEX, LEVEL_KEYS, LEVEL_LABEL, type Levels } from "@/lib/valuation";
@@ -20,6 +22,7 @@ import {
   type PositionRow,
   type TradingPrefs,
 } from "@/lib/portfolio-advisor";
+import { SOP_BENCHMARK_CONFIG, entryLimitPrice } from "@/lib/sop";
 import ScoreBreakdown from "./ScoreBreakdown";
 
 const GREEN = "#059669";
@@ -38,6 +41,7 @@ export default function StockChart({ ticker }: { ticker: string }) {
   const [ihsgBullish, setIhsgBullish] = useState<boolean | null>(null);
   const [prefs, setPrefs] = useState<TradingPrefs>(DEFAULT_TRADING_PREFS);
   const [openPos, setOpenPos] = useState<PositionRow[]>([]);
+  const admin = useAdmin();
   const [stale, setStale] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -57,11 +61,35 @@ const [levels, setLevels] = useState<Levels | null>(null);
     setPrefs(loadTradingPrefs());
   }, []);
 
+  /* posisi OPEN saham ini = data privat: hanya bila admin login, lewat /api/portfolio */
+  useEffect(() => {
+    if (isIndex || !admin.email) {
+      setOpenPos([]);
+      return;
+    }
+    let alive = true;
+    admin
+      .call("GET", `/api/portfolio?status=OPEN&ticker=${encodeURIComponent(ticker)}`)
+      .then(
+        (j) =>
+          alive &&
+          setOpenPos(
+            ((j.positions ?? []) as any[])
+              .map(toPositionRow)
+              .sort((a, b) => (a.buy_date < b.buy_date ? -1 : a.buy_date > b.buy_date ? 1 : 0))
+          )
+      )
+      .catch(() => alive && setOpenPos([]));
+    return () => {
+      alive = false;
+    };
+  }, [admin.email, admin.call, ticker, isIndex]);
+
   useEffect(() => {
     (async () => {
       try {
         const db = supabaseBrowser();
-        const [p, r, all, posRes] = await Promise.all([
+        const [p, r, all] = await Promise.all([
           db
             .from("prices")
             .select("date,open,high,low,close,volume")
@@ -72,14 +100,6 @@ const [levels, setLevels] = useState<Levels | null>(null);
           fetchAll<any>((from, to) =>
             db.from("screener_latest").select("ticker,date,ret60,trend").range(from, to)
           ),
-          isIndex
-            ? Promise.resolve({ data: [], error: null })
-            : db
-                .from("portfolio_positions")
-                .select("*")
-                .eq("ticker", ticker)
-                .eq("status", "OPEN")
-                .order("buy_date", { ascending: true }),
         ]);
         if (p.error) throw new Error(p.error.message);
         if (r.error) throw new Error(r.error.message);
@@ -95,24 +115,6 @@ const [levels, setLevels] = useState<Levels | null>(null);
           }))
         );
         setRow(r.data);
-
-        if (!posRes.error && posRes.data) {
-          setOpenPos(
-            posRes.data.map((d: any) => ({
-              id: d.id,
-              ticker: d.ticker,
-              buy_date: d.buy_date,
-              buy_price: Number(d.buy_price),
-              lots: Number(d.lots),
-              sl_installed: d.sl_installed === null ? null : Number(d.sl_installed),
-              notes: d.notes ?? null,
-              status: d.status,
-              sell_date: d.sell_date ?? null,
-              sell_price: d.sell_price === null ? null : Number(d.sell_price),
-              exit_reason: d.exit_reason ?? null,
-            }))
-          );
-        }
 
         const idxRow = all.find((x) => x.ticker === INDEX_TICKER);
         if (idxRow && idxRow.trend !== null && idxRow.trend !== undefined) {
@@ -168,7 +170,7 @@ useEffect(() => {
     const orderSl = bullish ? floorToIdxTick(lastSt.up, 1) : null;
     const slRiskPct =
       orderSl !== null && lastBar.close > 0 ? ((orderSl - lastBar.close) / lastBar.close) * 100 : null;
-    const maxBuyLimit = floorToIdxTick(lastBar.close * 1.015, 0);
+    const maxBuyLimit = entryLimitPrice(lastBar.close);
 
     const sizing =
       bullish && orderSl !== null
@@ -187,7 +189,7 @@ useEffect(() => {
       orderSl,
       slRiskPct,
       maxBuyLimit,
-      safeRisk: slRiskPct !== null && slRiskPct >= -8,
+      safeRisk: slRiskPct !== null && slRiskPct >= SOP_BENCHMARK_CONFIG.maxInitialSlRiskPct,
       sizing,
     };
   }, [isIndex, daily, dailySt, prefs, ihsgBullish]);

@@ -6,9 +6,16 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "test": "node --experimental-strip-types --import ./tests/register.mjs tests/lib.test.ts && node --experimental-strip-types --import ./tests/register.mjs tests/metrics.test.ts",
+    "test": "node --experimental-strip-types --import ./tests/register.mjs tests/lib.test.ts && node --experimental-strip-types --import ./tests/register.mjs tests/metrics.test.ts && node --experimental-strip-types --import ./tests/register.mjs tests/valuation.test.ts && node --experimental-strip-types --import ./tests/register.mjs tests/sop.test.ts && node --experimental-strip-types --import ./tests/register.mjs tests/portfolio-api.test.ts && node --experimental-strip-types --import ./tests/register.mjs tests/golden.test.ts",
     "backtest": "tsx scripts/backtest.ts",
-    "backtest:node": "node --experimental-strip-types --import ./tests/register.mjs scripts/backtest.ts"
+    "backtest:node": "node --experimental-strip-types --import ./tests/register.mjs scripts/backtest.ts",
+    "test:golden:update": "node --experimental-strip-types --import ./tests/register.mjs tests/golden.test.ts --update",
+    "sop": "tsx scripts/portfolio-sim.ts",
+    "sop:node": "node --experimental-strip-types --import ./tests/register.mjs scripts/portfolio-sim.ts",
+    "backtest:sop": "tsx scripts/backtest-sop.ts",
+    "backtest:sop:node": "node --experimental-strip-types --import ./tests/register.mjs scripts/backtest-sop.ts",
+    "check:schema": "tsx scripts/check-schema.ts",
+    "check:security": "tsx scripts/check-security.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.4",

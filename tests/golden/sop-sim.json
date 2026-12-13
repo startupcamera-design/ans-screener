@@ -1,0 +1,74 @@
+{
+ "baseline": {
+  "modalAkhir": "Rp 1.024.236.689",
+  "transaksi": "119 transaksi",
+  "winRate": "37.82%",
+  "profitFactor": "1.09",
+  "maxDrawdown": "-1.52%",
+  "tradesSha": "3a9f64cb96caca47",
+  "equitySha": "be42ad86b5881605"
+ },
+ "buf1": {
+  "modalAkhir": "Rp 1.009.617.425",
+  "transaksi": "110 transaksi",
+  "winRate": "34.55%",
+  "profitFactor": "0.89",
+  "maxDrawdown": "-2.36%",
+  "tradesSha": "e06e94536ec25670",
+  "equitySha": "f607868d7f417351"
+ },
+ "buf15": {
+  "modalAkhir": "Rp 1.008.624.712",
+  "transaksi": "109 transaksi",
+  "winRate": "33.94%",
+  "profitFactor": "0.89",
+  "maxDrawdown": "-2.42%",
+  "tradesSha": "82d630985d947cee",
+  "equitySha": "46ce82373220ea7d"
+ },
+ "eod_hybrid": {
+  "modalAkhir": "Rp 1.019.443.909",
+  "transaksi": "105 transaksi",
+  "winRate": "36.19%",
+  "profitFactor": "1.00",
+  "maxDrawdown": "-1.80%",
+  "tradesSha": "a7b7ea853000a3be",
+  "equitySha": "2717e2a2d87cbee0"
+ },
+ "atr_chandelier": {
+  "modalAkhir": "Rp 1.019.948.796",
+  "transaksi": "105 transaksi",
+  "winRate": "36.19%",
+  "profitFactor": "1.00",
+  "maxDrawdown": "-1.69%",
+  "tradesSha": "c5336cd1f0811a60",
+  "equitySha": "b554bfe39259557f"
+ },
+ "early_be6": {
+  "modalAkhir": "Rp 1.022.455.362",
+  "transaksi": "107 transaksi",
+  "winRate": "39.25%",
+  "profitFactor": "1.03",
+  "maxDrawdown": "-1.65%",
+  "tradesSha": "28173722c4258334",
+  "equitySha": "527b64ead3177793"
+ },
+ "ratchet_lock": {
+  "modalAkhir": "Rp 1.028.263.750",
+  "transaksi": "108 transaksi",
+  "winRate": "39.81%",
+  "profitFactor": "1.09",
+  "maxDrawdown": "-1.65%",
+  "tradesSha": "8259ad27dad8a14f",
+  "equitySha": "fc54ed7743fd1832"
+ },
+ "two_day_flip": {
+  "modalAkhir": "Rp 1.026.617.850",
+  "transaksi": "105 transaksi",
+  "winRate": "33.33%",
+  "profitFactor": "1.07",
+  "maxDrawdown": "-2.03%",
+  "tradesSha": "80b6d3f13c2729aa",
+  "equitySha": "dc14750cf3abe2f4"
+ }
+}

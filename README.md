@@ -1,76 +1,102 @@
-<<<<<<< HEAD
-# ANS Screener – Supertrend Saham BEI
+# ANS Screener: Supertrend Saham BEI
 
 Next.js 14 (App Router) + TypeScript + Tailwind + Supabase. Screener saham BEI berbasis Supertrend
-(ATR 10, multiplier 1.5, source (H+L)/2, ATR = RMA; ubah di `src/lib/config.ts`), dengan skor swing 0–100,
-pola candle bullish, grafik candlestick, banner kondisi IHSG, dan skrip backtest.
+(ATR 10, multiplier 1.5, sumber (H+L)/2, ATR = RMA; atur di `src/lib/config.ts`), skor swing 0–100,
+grafik candlestick, banner kondisi IHSG, pantauan nilai wajar, manajer portofolio, dan skrip backtest.
+
+> **Dokumen kunci:** [`docs/CORE.md`](docs/CORE.md) (inti yang dikunci + SOP final) · [`MASTERPLAN.md`](MASTERPLAN.md) (rencana perbaikan bertahap dan status) · [`docs/backtest-archive/INDEX.md`](docs/backtest-archive/INDEX.md) (riwayat backtest).
 
 ## Setup
 
-1. **Supabase**: buat project → SQL Editor → jalankan **berurutan** `supabase/migrations/001_init.sql` lalu `002_metrics.sql`.
+1. **Supabase**: buat project → SQL Editor → jalankan **berurutan** file di `supabase/migrations/`:
+   `001_init.sql`, `002_metrics.sql`, `003_portfolio_and_flags.sql`, `004_watchlist.sql`, lalu `010_lock_portfolio.sql`
+   (**setelah** kode Fase 2 ter-deploy) dan, opsional tetapi disarankan, `011_rls_market_tables.sql`.
+   Cek hasilnya dengan `npm run check:schema` dan `supabase/diagnostics/check_schema.sql`.
 2. **Akun admin**: Authentication → Users → *Add user* (centang *Auto Confirm User*).
-3. `cp .env.example .env.local`, isi URL, publishable key (`sb_publishable_…`), secret key (`sb_secret_…`), dan `ADMIN_EMAIL`.
+3. `cp .env.example .env.local`, isi `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (anon/publishable key),
+   `SUPABASE_SERVICE_ROLE_KEY` (service role/secret key), dan `ADMIN_EMAIL`.
 4. `npm install` → `npm run dev` → http://localhost:3000.
 5. Buka **/admin/upload**, login, pilih file CSV.
 
+> **Migrasi 003** idempoten: aman dijalankan di database yang sudah memiliki sebagian/seluruhnya. Pada database yang sudah berjalan,
+> hak akses `portfolio_positions` tidak diubah. Pada database **baru**, tabel itu dibuat dengan RLS aktif tanpa policy publik, sehingga
+> halaman `/portfolio` baru berfungsi penuh setelah Fase 2 MASTERPLAN (penulisan lewat API admin).
+
 ## Alur data
 
-- **Backfill awal (sekali):** pilih semua file CSV 2 tahun sekaligus, **centang "Rebuild riwayat 120 bar"**. Urutan file bebas
-  (upsert berdasarkan `ticker + date`).
+- **Backfill awal (sekali):** pilih semua file CSV riwayat sekaligus, **centang "Rebuild riwayat 120 bar"**. Urutan file bebas (upsert berdasarkan `ticker + date`).
 - **Harian:** unggah 1 file CSV baru tanpa centang.
-- **IHSG:** sertakan baris `COMPOSITE` di CSV yang sama. Ticker itu tampil di banner IHSG (bukan di daftar saham) dan
-  dipakai sebagai rezim pasar di backtest. Nama ticker diatur lewat `INDEX_TICKER` di `src/lib/config.ts`.
+- **IHSG:** sertakan baris `COMPOSITE` di CSV yang sama. Ticker itu tampil di banner IHSG (bukan di daftar saham) dan dipakai sebagai rezim pasar di backtest. Nama ticker diatur lewat `INDEX_TICKER` di `src/lib/config.ts`.
 - Supertrend dihitung dari 400 bar terakhir per ticker agar ATR (RMA) konvergen mendekati TradingView.
+- Format CSV: `Ticker, Date/Time, Open, High, Low, Close, Volume(Unit)`.
 
-## Tampilan
+## Halaman
 
-- **Banner IHSG:** harga, perubahan harian, status Bullish/Bearish (Supertrend parameter sama), mini-grafik 60 hari,
-  dan persentase saham yang bullish (breadth).
-- **Screener:** preset (Pullback ke garis, Sinyal BUY baru, Pola candle bullish) dengan jumlah hasil, pencarian,
-  filter lanjutan (bottom-sheet di mobile), urutan lewat header tabel (desktop) atau dropdown (mobile/tablet),
-  kartu di layar kecil dan tabel di layar lebar. Pilihan filter tersimpan di browser.
-- **Detail saham `/stock/BBCA.JK`:** candlestick (lightweight-charts), volume, garis Supertrend, penanda BUY/SELL dan pola,
-  harian/mingguan, rincian skor.
+| Rute | Isi |
+|---|---|
+| `/` | Screener: banner IHSG, preset, pencarian, filter lanjutan, tabel (desktop) / kartu (mobile), panel pantauan nilai wajar. Pilihan filter tersimpan di browser. |
+| `/stock/BBCA.JK` | Candlestick (lightweight-charts), volume, garis Supertrend, penanda BUY/SELL dan pola, harian/mingguan, rincian skor, garis level nilai wajar. |
+| `/watchlist` | Pantauan nilai wajar: lima level harga per saham (sangat under … sangat over) dan posisi harga saat ini. Ubah data butuh login admin. |
+| `/portfolio` | Portofolio & aksi besok (**wajib login admin**): posisi terbuka, saran aksi, pengaturan modal dan risiko (disimpan di browser). |
+| `/admin/upload` | Unggah CSV dan hitung ulang (admin). |
 
 ## Skor saham (swing 1 minggu – 1 bulan)
 
-Hanya saham **bullish** dengan rata-rata nilai transaksi 20 hari ≥ `MIN_AVG_VALUE` (Rp 10 juta) yang diberi skor.
-Bobot (total 100) di `src/lib/config.ts`: kedekatan ke garis (ATR) 22, risk/reward 22, kualitas tren 14, umur tren 8,
-kedalaman koreksi 8, volume mengering 6, pola candle bullish 10, kekuatan relatif 10.
-**Bobot adalah titik awal, belum terbukti oleh backtest pada data Anda.**
+Hanya saham **bullish** dengan rata-rata nilai transaksi 20 hari ≥ `MIN_AVG_VALUE` (**Rp 500 juta**) yang diberi skor.
+Bobot (total 100) di `src/lib/config.ts`: kedekatan ke garis 18, kualitas tren 28, umur tren 20, kedalaman koreksi 16, volume mengering 18.
+Risk/reward, pola candle, dan kekuatan relatif berbobot 0 (tetap dihitung untuk laporan IC backtest).
+Penalti struktural (Varian D): di bawah EMA50, return 60 bar ≤ 0, whipsaw (flip Supertrend), dan sideways (ER30 rendah). Rincian di [`docs/CORE.md`](docs/CORE.md).
+Bobot dan aturan hasil kalibrasi backtest pada data 2025–2026; lihat catatan keterbatasannya di arsip backtest.
 
-Pola candle bullish: Hammer, Bullish Engulfing, Piercing Line, Bullish Harami, Morning Star, Three White Soldiers
+Pola candle bullish (informasi di UI, tidak memengaruhi skor): Hammer, Bullish Engulfing, Piercing Line, Bullish Harami, Morning Star, Three White Soldiers
 (pola reversal hanya dihitung bila harga turun sebelumnya).
+
+## SOP trading (ringkas; lengkap di `docs/CORE.md`)
+
+Entry: skor ≥ 86, usia tren 5–40 bar, jarak ke garis Supertrend ≤ 8%, limit beli maks +1,5% dari close. Alokasi 25 slot × 4% (IHSG bearish: 50%).
+Exit **SL-7**: hard SL −8% dari harga beli; breakeven +0,5% saat profit ≥ +8%; TP parsial 50% (+12% sehari / +15% total); keluar setelah close < Supertrend 2 hari berturut-turut; time-stop 20 bar bila < +4%.
 
 ## Backtest
 
 ```bash
-npm run backtest -- ./folder-csv-anda            # butuh `npm install` (memakai tsx)
-npm run backtest:node -- ./folder-csv-anda       # alternatif tanpa tsx: Node 22.6+
-# opsi: --cost 0.004 --split 0.7 --step 1 --horizons 5,10,20 --min-value 10000000 --warmup 100 --out backtest-out --dump
+# Audit kualitas skor (kuintil, IC, rezim IHSG)
+npm run backtest -- ./folder-csv-anda            # memakai tsx; alternatif tanpa tsx: npm run backtest:node -- ./folder-csv-anda
+# opsi: --cost 0.004 --split 0.7 --step 1 --horizons 5,10,20 --min-value 500000000 --warmup 100 --out backtest-out --dump
+
+# Simulasi portofolio SOP (default: SL-7, 25 slot × Rp 40 juta)
+npm run backtest:sop -- ./folder-csv-anda        # alternatif: npm run backtest:sop:node -- ./folder-csv-anda
+# opsi: --sl-mode two_day_flip|eod_hybrid|baseline|... --capital 1000000000 --alloc 40000000 --max-pos 25 --out folder-hasil --dump
+
+# Simulasi portofolio lain (portfolio-sim)
+npm run sop -- ./folder-csv-anda
 ```
 
-Input: folder berisi semua file CSV Anda (2 tahun, banyak file). Keluaran di `backtest-out/`:
-`backtest-report.md` (laporan), `backtest-buckets.csv`, dan `backtest-signals.csv` bila memakai `--dump`.
+Keluaran ada di folder `--out` (default `backtest-out/`, `backtest-sop-out/`; keduanya di-`.gitignore`). Arsip hasil lama: `docs/backtest-archive/`.
+Aturan simulasi: sinyal dinilai di close hari t, entry di open t+1, tanpa look-ahead (dijaga `tests/metrics.test.ts`).
+Tidak memodelkan ARA/ARB, slippage, atau corporate action. Uji coba tanpa data asli: `node tests/gen-synthetic.mjs ./syn`, lalu jalankan backtest ke `./syn`; data acak itu seharusnya **tidak** menunjukkan keunggulan skor.
 
-Yang dilaporkan: hasil per kuintil skor (train dan test terpisah; batas kuintil hanya dari train), rata-rata/median return,
-persentase menang, persentase kena stop (Supertrend berbalik), MAE, daya prediksi tiap faktor (Spearman IC, dikoreksi
-tumpang-tindih), dan hasil menurut rezim IHSG.
+## Tes
 
-Aturan simulasi: sinyal dinilai di close hari t, entry di open hari t+1, biaya round-trip 0,4%, tanpa look-ahead
-(dijaga tes `tests/metrics.test.ts`). Tidak memodelkan ARA/ARB, slippage, atau corporate action.
-Uji coba tanpa data asli: `node tests/gen-synthetic.mjs ./syn` lalu jalankan backtest ke `./syn`. Data acak itu
-seharusnya menunjukkan **tidak ada** keunggulan skor.
+```bash
+npm test                      # lib, metrik/skor, valuation, SOP + paritas, golden
+npm run test:golden:update    # hanya bila perubahan inti memang disengaja (lihat docs/CORE.md)
+```
+
+`tests/golden.test.ts` mengunci konstanta inti, keluaran Supertrend/skor, dan simulasi SOP pada data sintetis.
 
 ## Struktur
 
 ```
-supabase/migrations/001_init.sql, 002_metrics.sql   skema, view screener_latest, RLS, grant
-scripts/backtest.ts                                  backtest
-src/lib/{supertrend,csv,candles,metrics,scoring,timeframe,config}.ts   logika murni (diuji)
-src/app/api/{upload,recompute}/route.ts              tulis harga; hitung Supertrend + metrik (hanya admin)
-src/components/{Screener,MarketBanner,StockChart,ScoreBreakdown,UploadClient}.tsx
-tests/                                               `npm test`
+supabase/migrations/           skema, view screener_latest, RLS, grant
+supabase/diagnostics/          check_schema.sql (hanya membaca): kolom wajib, RLS, policy, hak akses
+scripts/                       backtest.ts, backtest-sop.ts, portfolio-sim.ts, compare-sl.mjs, check-schema.ts, check-security.ts
+src/lib/                       logika murni (supertrend, csv, candles, metrics, scoring, valuation, portfolio-advisor, config, sop, variants ...)
+                               sop.ts + variants.ts = satu-satunya sumber aturan entry/exit/alokasi SOP
+src/app/api/                   upload, recompute, watchlist, portfolio (semuanya hanya admin)
+src/components/                Screener, MarketBanner, StockChart, ScoreBreakdown, UploadClient, Watchlist, PortfolioManager, ...
+tests/                         `npm test`; tests/golden/ = fixture golden
+docs/                          CORE.md, backtest-archive/
+MASTERPLAN.md                  rencana perbaikan bertahap + PROGRESS
 ```
 
 ## Catatan
@@ -78,8 +104,7 @@ tests/                                               `npm test`
 - Kolom **Jarak (ATR)** = (harga − garis Supertrend) / ATR. **R:R** = (high 20 hari − harga) / (harga − garis).
 - "Sinyal BUY/SELL baru" = Supertrend berbalik pada bar terakhir emiten tersebut.
 - Emiten yang tidak ikut file terakhir ditandai data lama dan disembunyikan secara default; tidak diberi skor.
-- Keamanan: secret key hanya dipakai di route handler server dan penulisan data diverifikasi terhadap `ADMIN_EMAIL`.
+- Keamanan: secret key hanya dipakai di route handler server; penulisan data upload/recompute/watchlist diverifikasi terhadap `ADMIN_EMAIL`.
+  Data portofolio bersifat **privat**: dibaca dan ditulis hanya lewat `/api/portfolio` (admin); halaman `/portfolio` meminta login.
+  Jalankan `npm run check:security` untuk menguji apa yang bisa dilakukan kunci publik terhadap database-mu.
 - Alat bantu analisis teknikal, bukan rekomendasi investasi.
-=======
-# ans-screener
->>>>>>> eab0b634213a0800670894e800aba41b0b3b5d4b

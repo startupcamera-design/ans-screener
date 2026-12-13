@@ -1,5 +1,6 @@
 // Terjemahan langsung dari Pine Script "Cek" (Supertrend, TradingView v4).
-// Default: ATR period 10, multiplier 3.0, source hl2, ATR = RMA (changeATR = true).
+// Parameter bawaan fungsi: ATR period 10, multiplier 3, source hl2, ATR = RMA (changeATR = true).
+// Aplikasi memanggilnya dengan ST_PERIOD / ST_MULT dari config.ts (kini 10 dan 1.5).
 
 export type Bar = {
   date: string;

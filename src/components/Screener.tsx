@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { fetchAll, supabaseBrowser } from "@/lib/supabase-browser";
+import { useAdmin } from "@/lib/use-admin";
+import { toPositionRow } from "@/lib/portfolio-api";
 import { INDEX_TICKER, MIN_AVG_VALUE, ST_MULT, ST_PERIOD } from "@/lib/config";
 import { Metrics, metricsFromDb } from "@/lib/metrics";
 import WatchlistPanel from "./WatchlistPanel";
@@ -171,6 +173,23 @@ export default function Screener() {
   const listTop = useRef<HTMLDivElement>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [openPositions, setOpenPositions] = useState<PositionRow[]>([]);
+  const admin = useAdmin();
+
+  /* posisi OPEN = data privat: dimuat hanya bila admin login, lewat /api/portfolio */
+  useEffect(() => {
+    if (!admin.email) {
+      setOpenPositions([]);
+      return;
+    }
+    let alive = true;
+    admin
+      .call("GET", "/api/portfolio?status=OPEN")
+      .then((j) => alive && setOpenPositions(((j.positions ?? []) as any[]).map(toPositionRow)))
+      .catch(() => alive && setOpenPositions([]));
+    return () => {
+      alive = false;
+    };
+  }, [admin.email, admin.call]);
   const [ihsgBullish, setIhsgBullish] = useState<boolean | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -270,28 +289,7 @@ export default function Screener() {
     (async () => {
       try {
         const db = supabaseBrowser();
-        const [rawScreener, openPosRes] = await Promise.all([
-          fetchAll<any>((from, to) => db.from("screener_latest").select("*").range(from, to)),
-          db.from("portfolio_positions").select("*").eq("status", "OPEN"),
-        ]);
-
-        if (!openPosRes.error && openPosRes.data) {
-          setOpenPositions(
-            openPosRes.data.map((d: any) => ({
-              id: d.id,
-              ticker: d.ticker,
-              buy_date: d.buy_date,
-              buy_price: Number(d.buy_price),
-              lots: Number(d.lots),
-              sl_installed: d.sl_installed === null ? null : Number(d.sl_installed),
-              notes: d.notes ?? null,
-              status: d.status,
-              sell_date: d.sell_date ?? null,
-              sell_price: d.sell_price === null ? null : Number(d.sell_price),
-              exit_reason: d.exit_reason ?? null,
-            }))
-          );
-        }
+        const rawScreener = await fetchAll<any>((from, to) => db.from("screener_latest").select("*").range(from, to));
 
         const data = rawScreener.filter((d) => d.ticker !== INDEX_TICKER);
         const latest = data.reduce((mx, d) => (d.date > mx ? d.date : mx), "");

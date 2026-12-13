@@ -6,6 +6,7 @@ export const runtime = "nodejs";
 export const maxDuration = 60;
 
 const BATCH = 1000;
+const MAX_ROWS_PER_REQUEST = 5000; // klien mengirim 3000 baris per request (UploadClient.CHUNK)
 
 function isRow(r: any): r is PriceRow {
   return (
@@ -23,6 +24,9 @@ export async function POST(req: NextRequest) {
   const body = await req.json().catch(() => null);
   if (!body || !Array.isArray(body.rows)) {
     return NextResponse.json({ error: "Body harus berisi { rows: [...] }" }, { status: 400 });
+  }
+  if (body.rows.length > MAX_ROWS_PER_REQUEST) {
+    return NextResponse.json({ error: `Maksimal ${MAX_ROWS_PER_REQUEST} baris per request` }, { status: 413 });
   }
   const rows: PriceRow[] = dedupe(body.rows.filter(isRow));
   if (rows.length === 0) return NextResponse.json({ saved: 0 });

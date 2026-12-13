@@ -3,6 +3,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { fetchAll, supabaseBrowser } from "@/lib/supabase-browser";
+import { useAdmin } from "@/lib/use-admin";
+import { toPositionRow } from "@/lib/portfolio-api";
+import AdminLoginCard from "./AdminLoginCard";
 import { INDEX_TICKER, MIN_AVG_VALUE, ST_MULT, ST_PERIOD } from "@/lib/config";
 import { supertrend } from "@/lib/supertrend";
 import { metricsFromDb, type VBar } from "@/lib/metrics";
@@ -38,6 +41,7 @@ type EnrichedPosition = {
 };
 
 export default function PortfolioManager() {
+  const admin = useAdmin();
   const [positions, setPositions] = useState<PositionRow[]>([]);
   const [barsMap, setBarsMap] = useState<Record<string, VBar[]>>({});
   const [ihsgBullish, setIhsgBullish] = useState<boolean | null>(null);
@@ -122,34 +126,22 @@ export default function PortfolioManager() {
   }
 
   const loadData = useCallback(async () => {
+    if (!admin.email) {
+      setPositions([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setErr(null);
     try {
       const db = supabaseBrowser();
-      const [posRes, rawScreener] = await Promise.all([
-        db
-          .from("portfolio_positions")
-          .select("*")
-          .order("status", { ascending: false })
-          .order("buy_date", { ascending: false }),
+      // Posisi = data privat: hanya lewat /api/portfolio (admin). Data screener tetap dibaca publik.
+      const [posJson, rawScreener] = await Promise.all([
+        admin.call("GET", "/api/portfolio"),
         fetchAll<any>((from, to) => db.from("screener_latest").select("*").range(from, to)),
       ]);
 
-      if (posRes.error) throw new Error(posRes.error.message);
-
-      const list: PositionRow[] = (posRes.data ?? []).map((d: any) => ({
-        id: d.id,
-        ticker: d.ticker,
-        buy_date: d.buy_date,
-        buy_price: Number(d.buy_price),
-        lots: Number(d.lots),
-        sl_installed: d.sl_installed === null ? null : Number(d.sl_installed),
-        notes: d.notes ?? null,
-        status: d.status,
-        sell_date: d.sell_date ?? null,
-        sell_price: d.sell_price === null ? null : Number(d.sell_price),
-        exit_reason: (d.exit_reason as ExitReason | null) ?? null,
-      }));
+      const list: PositionRow[] = ((posJson.positions ?? []) as any[]).map(toPositionRow);
       setPositions(list);
 
       // Rezim IHSG & kandidat Top Pick dari screener_latest untuk Morning Action Sheet
@@ -251,7 +243,7 @@ export default function PortfolioManager() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [admin.email, admin.call]);
 
   useEffect(() => {
     loadData();
@@ -423,17 +415,14 @@ export default function PortfolioManager() {
 
       const slNum = rawSlNum !== null ? floorToIdxTick(rawSlNum, 0) : null;
 
-      const db = supabaseBrowser();
-      const { error } = await db.from("portfolio_positions").insert({
+      await admin.call("POST", "/api/portfolio", {
         ticker: cleanTicker,
-        buy_date: buyDate,
-        buy_price: priceNum,
+        buyDate,
+        buyPrice: priceNum,
         lots: lotsNum,
-        sl_installed: slNum,
+        slInstalled: slNum,
         notes: notes.trim() || null,
-        status: "OPEN",
       });
-      if (error) throw new Error(error.message);
 
       setTickerInput("");
       setBuyPrice("");
@@ -451,12 +440,7 @@ export default function PortfolioManager() {
 
   async function handleUpdateSl(posId: string, newSl: number) {
     try {
-      const db = supabaseBrowser();
-      const { error } = await db
-        .from("portfolio_positions")
-        .update({ sl_installed: newSl })
-        .eq("id", posId);
-      if (error) throw new Error(error.message);
+      await admin.call("PATCH", "/api/portfolio", { id: posId, slInstalled: newSl });
       await loadData();
     } catch (e: any) {
       setErr(e.message ?? String(e));
@@ -475,17 +459,10 @@ export default function PortfolioManager() {
         throw new Error(`Tanggal jual tidak boleh lebih awal dari tanggal beli (${fmtDate(closingPos.pos.buy_date)}).`);
       }
 
-      const db = supabaseBrowser();
-      const { error } = await db
-        .from("portfolio_positions")
-        .update({
-          status: "CLOSED",
-          sell_date: sellDate,
-          sell_price: sPrice,
-          exit_reason: exitReason,
-        })
-        .eq("id", closingPos.pos.id);
-      if (error) throw new Error(error.message);
+      await admin.call("PATCH", "/api/portfolio", {
+        id: closingPos.pos.id,
+        close: { sellDate, sellPrice: sPrice, exitReason },
+      });
 
       setClosingPos(null);
       setSellPrice("");
@@ -499,9 +476,7 @@ export default function PortfolioManager() {
 
   async function handleDelete(posId: string) {
     try {
-      const db = supabaseBrowser();
-      const { error } = await db.from("portfolio_positions").delete().eq("id", posId);
-      if (error) throw new Error(error.message);
+      await admin.call("DELETE", `/api/portfolio?id=${encodeURIComponent(posId)}`);
       setConfirmDeleteId(null);
       await loadData();
     } catch (e: any) {
@@ -512,6 +487,20 @@ export default function PortfolioManager() {
   const freeSlots = Math.max(0, prefs.maxPositions - openTickerSet.size);
   const slotBudgetRp =
     (prefs.capitalRp * (ihsgBullish === false ? 0.5 : 1.0)) / Math.max(1, prefs.maxPositions);
+
+  // Data portofolio bersifat privat: tampilkan login bila belum masuk sebagai admin.
+  if (!admin.ready) {
+    return <div className="py-10 text-center text-sm text-slate-500">Memeriksa sesi login…</div>;
+  }
+  if (!admin.email) {
+    return (
+      <AdminLoginCard
+        login={admin.login}
+        title="Portofolio (privat)"
+        description="Posisi dan riwayat transaksimu hanya bisa dilihat setelah masuk sebagai admin."
+      />
+    );
+  }
 
   return (
     <div className="space-y-5">

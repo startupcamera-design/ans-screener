@@ -18,6 +18,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </Link>
             <nav className="flex gap-1 text-sm text-slate-600">
               <Link href="/" className="rounded-lg px-3 py-2 hover:bg-slate-100 hover:text-slate-900">Screener</Link>
+              <Link href="/portfolio" className="rounded-lg px-3 py-2 hover:bg-slate-100 hover:text-slate-900">Portofolio</Link>
               <Link href="/watchlist" className="rounded-lg px-3 py-2 hover:bg-slate-100 hover:text-slate-900">Nilai wajar</Link>
               <Link href="/admin/upload" className="rounded-lg px-3 py-2 hover:bg-slate-100 hover:text-slate-900">Upload data</Link>
             </nav>
