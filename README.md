@@ -9,7 +9,7 @@ grafik candlestick, banner kondisi IHSG, pantauan nilai wajar, manajer portofoli
 ## Setup
 
 1. **Supabase**: buat project → SQL Editor → jalankan **berurutan** file di `supabase/migrations/`:
-   `001_init.sql`, `002_metrics.sql`, `003_portfolio_and_flags.sql`, `004_watchlist.sql`, lalu `010_lock_portfolio.sql`
+   `001_init.sql`, `002_metrics.sql`, `003_portfolio_and_flags.sql`, `004_watchlist.sql`, `008_data_quality.sql`, lalu `010_lock_portfolio.sql`
    (**setelah** kode Fase 2 ter-deploy) dan, opsional tetapi disarankan, `011_rls_market_tables.sql`.
    Cek hasilnya dengan `npm run check:schema` dan `supabase/diagnostics/check_schema.sql`.
 2. **Akun admin**: Authentication → Users → *Add user* (centang *Auto Confirm User*).
@@ -26,6 +26,7 @@ grafik candlestick, banner kondisi IHSG, pantauan nilai wajar, manajer portofoli
 
 - **Backfill awal (sekali):** pilih semua file CSV riwayat sekaligus, **centang "Rebuild riwayat 120 bar"**. Urutan file bebas (upsert berdasarkan `ticker + date`).
 - **Harian:** unggah 1 file CSV baru tanpa centang.
+- **Pemeriksaan kualitas** (otomatis saat unggah, sebelum data disimpan): tanggal akhir pekan atau hari kerja terlewat, jumlah ticker turun tajam (file tidak lengkap), lonjakan harga > 25% dan pola mirip stock split/rights. Temuan tinggi ditampilkan di jendela rincian (ticker, harga sebelum → sekarang, % perubahan, tautan ke grafik) sebelum kamu memutuskan menyimpan atau membatalkan; perubahan sebesar ≤ 3 fraksi harga (mis. Rp 1 → Rp 2) tidak ditandai. Semua temuan dicatat dan bisa ditinjau di `/admin/health`.
 - **IHSG:** sertakan baris `COMPOSITE` di CSV yang sama. Ticker itu tampil di banner IHSG (bukan di daftar saham) dan dipakai sebagai rezim pasar di backtest. Nama ticker diatur lewat `INDEX_TICKER` di `src/lib/config.ts`.
 - Supertrend dihitung dari 400 bar terakhir per ticker agar ATR (RMA) konvergen mendekati TradingView.
 - Format CSV: `Ticker, Date/Time, Open, High, Low, Close, Volume(Unit)`.
@@ -38,7 +39,8 @@ grafik candlestick, banner kondisi IHSG, pantauan nilai wajar, manajer portofoli
 | `/stock/BBCA.JK` | Candlestick (lightweight-charts), volume, garis Supertrend, penanda BUY/SELL dan pola, harian/mingguan, rincian skor, garis level nilai wajar. |
 | `/watchlist` | Pantauan nilai wajar: lima level harga per saham (sangat under … sangat over) dan posisi harga saat ini. Ubah data butuh login admin. |
 | `/portfolio` | Portofolio & aksi besok (**wajib login admin**): posisi terbuka, saran aksi, pengaturan modal dan risiko (disimpan di browser). |
-| `/admin/upload` | Unggah CSV dan hitung ulang (admin). |
+| `/admin/upload` | Unggah CSV (admin): pemeriksaan kualitas data sebelum menyimpan, hitung ulang Supertrend, lalu **ringkasan malam** (Top Pick, posisi dekat SL, temuan data). |
+| `/admin/health` | Kesehatan data (admin): tanggal terakhir, jumlah ticker per tanggal, ticker data lama, temuan kualitas yang belum selesai, dan ekspor cadangan harga (CSV, seluruhnya atau per rentang tanggal, termasuk "sejak cadangan terakhir"). |
 
 ## Skor saham (swing 1 minggu – 1 bulan)
 
@@ -78,11 +80,15 @@ Tidak memodelkan ARA/ARB, slippage, atau corporate action. Uji coba tanpa data a
 ## Tes
 
 ```bash
-npm test                      # lib, metrik/skor, valuation, SOP + paritas, golden
+npm run verify                # typecheck (aplikasi + tests + scripts) lalu semua tes; sama dengan yang dijalankan CI
+npm test                      # semua tests/*.test.ts (golden terakhir); filter: npm test -- scoring csv
+npm run typecheck             # tsc untuk aplikasi (tsconfig.json) dan tests/scripts/src/lib (tsconfig.tools.json)
 npm run test:golden:update    # hanya bila perubahan inti memang disengaja (lihat docs/CORE.md)
 ```
 
 `tests/golden.test.ts` mengunci konstanta inti, keluaran Supertrend/skor, dan simulasi SOP pada data sintetis.
+Tes baru cukup ditaruh sebagai `tests/<nama>.test.ts` (ditemukan otomatis). Butuh Node ≥ 22.6 (`.nvmrc` = 22).
+CI (`.github/workflows/ci.yml`) menjalankan `npm ci`, typecheck, tes, dan `next build` pada setiap push/PR.
 
 ## Struktur
 
@@ -92,7 +98,7 @@ supabase/diagnostics/          check_schema.sql (hanya membaca): kolom wajib, RL
 scripts/                       backtest.ts, backtest-sop.ts, portfolio-sim.ts, compare-sl.mjs, check-schema.ts, check-security.ts
 src/lib/                       logika murni (supertrend, csv, candles, metrics, scoring, valuation, portfolio-advisor, config, sop, variants ...)
                                sop.ts + variants.ts = satu-satunya sumber aturan entry/exit/alokasi SOP
-src/app/api/                   upload, recompute, watchlist, portfolio (semuanya hanya admin)
+src/app/api/                   upload, recompute, watchlist, portfolio, quality (semuanya hanya admin)
 src/components/                Screener, MarketBanner, StockChart, ScoreBreakdown, UploadClient, Watchlist, PortfolioManager, ...
 tests/                         `npm test`; tests/golden/ = fixture golden
 docs/                          CORE.md, backtest-archive/

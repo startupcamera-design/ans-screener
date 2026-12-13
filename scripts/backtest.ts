@@ -557,7 +557,7 @@ if (opt.dump) {
         s.flips60 ?? "",
         s.er30 ?? "",
         s.regime ?? "",
-        ...s.out.flatMap((o) => (o ? [o.ret, o.retStop, o.stop ? 1 : 0, o.mae] : ["", "", "", ""])),
+        ...s.out.flatMap<number | string>((o) => (o ? [o.ret, o.retStop, o.stop ? 1 : 0, o.mae] : ["", "", "", ""])),
       ].join(",")
     );
   }

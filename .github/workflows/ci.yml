@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Typecheck (aplikasi + tests + scripts)
+        run: npm run typecheck
+      - name: Tes (termasuk golden dan paritas skor)
+        run: npm test
+      - name: Build
+        run: npm run build
+        env:
+          # Nilai palsu: build hanya membutuhkan variabel terisi; tidak ada koneksi ke Supabase saat build.
+          NEXT_PUBLIC_SUPABASE_URL: https://example.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-dummy-key
+          SUPABASE_SERVICE_ROLE_KEY: ci-dummy-key
+          ADMIN_EMAIL: ci@example.com

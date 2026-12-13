@@ -9,6 +9,8 @@
 //   4  over  < harga <= sangat over  -> "Over value"
 //   5  harga > sangat over           -> "Sangat over value"
 
+import { getIdxTick } from "./sop";
+
 export type LevelKey = "veryUnder" | "under" | "fair" | "over" | "veryOver";
 export type Levels = Record<LevelKey, number>;
 
@@ -49,8 +51,8 @@ export const LEVEL_HEX: Record<LevelKey, string> = {
   veryOver: "#dc2626",
 };
 
-// fraksi harga BEI
-export const tickOf = (p: number) => (p < 200 ? 1 : p < 500 ? 2 : p < 2000 ? 5 : p < 5000 ? 10 : 25);
+// fraksi harga BEI (satu sumber: sop.ts)
+export const tickOf = getIdxTick;
 export const roundTick = (p: number) => {
   const t = tickOf(p);
   return Math.max(t, Math.round(p / t) * t);

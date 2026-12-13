@@ -96,7 +96,7 @@ Semua migrasi berurutan, idempoten (`if not exists`), dan memberi `grant` sesuai
 | `005_daily_scores.sql` | `daily_scores` | Fase 5 |
 | `006_signal_log.sql` | `signal_log`, `signal_outcomes` | Fase 6 |
 | `007_trade_journal.sql` | kolom tambahan di `portfolio_positions`, view `trade_stats` | Fase 7 |
-| `008_data_quality.sql` | `data_quality_flags`, kolom tambahan `upload_logs`, `ticker_meta` (opsional) | Fase 4 |
+| `008_data_quality.sql` | `data_quality_flags` (tipe: GAP_HARI, AKHIR_PEKAN, DATA_LAMA, LONJAKAN, SPLIT_DICURIGAI, TICKER_HILANG), view `data_daily_stats`. `upload_logs` dan `ticker_meta` tidak diubah | Fase 4 |
 | `009_strategy_lab.sql` | `strategy_variants`, `backtest_runs` | Fase 6B |
 | `010_lock_portfolio.sql` | cabut akses publik `portfolio_positions` (hanya service_role) | Fase 2 |
 | `011_rls_market_tables.sql` | RLS + policy baca + cabut hak tulis pada tabel pasar (opsional) | Fase 2 |
@@ -145,7 +145,8 @@ Semua migrasi berurutan, idempoten (`if not exists`), dan memberi `grant` sesuai
 | `/admin/health` | kesehatan data | 4 |
 | `/forward` | hasil forward test sinyal harian | 6 |
 | `/performance` | performa transaksi nyata vs backtest | 7 |
-| `/api/pipeline` | jalankan langkah pasca-upload secara berpotongan (offset/limit, pola `recompute`) | 4 |
+| `/api/quality` | GET temuan, POST simpan temuan (idempoten), PATCH tandai selesai; admin saja | 4 |
+| `/api/pipeline` | *(ditunda ke Fase 5/6)* langkah pasca-unggah berpotongan | 5/6 |
 | `/api/portfolio` | GET (daftar, filter `status`/`ticker`), POST (tambah), PATCH (ubah SL / tutup posisi), DELETE; admin saja | 2 |
 | `/lab` | perbandingan backtest dan forward test antar varian, pemantau perubahan pola | 6B |
 | `/admin/backtests` + `/api/backtests` | impor hasil backtest (JSON) dari komputer lokal (admin saja) | 6B |
@@ -189,30 +190,30 @@ Temuan diagnostik: `portfolio_positions` memiliki policy "Allow all portfolio ac
 - [x] **2.3** `supabase/migrations/010_lock_portfolio.sql` (cabut policy dan hak anon; portofolio hanya-admin) dan `011_rls_market_tables.sql` (opsional: RLS + policy baca + cabut hak tulis pada tabel pasar). **Urutan: 003 → deploy kode → 010 → (opsional) 011.**
 - [x] **2.4** `/portfolio` menampilkan kartu login (`AdminLoginCard`) bila belum masuk; Screener dan StockChart hanya menampilkan penanda posisi untuk admin yang login.
 - [x] **2.5** `/api/upload` menolak > 5.000 baris per request (klien mengirim 3.000).
-- [ ] **2.6** Uji penolakan: jalankan `npm run check:security` setelah 010 (dan 011). *Menunggu kamu.*
+- [x] **2.6** *(TERVERIFIKASI 12 Des 2026 oleh pengguna: `check:security` semua AMAN, tidak ada celah kritis; blok E menunjukkan anon hanya SELECT pada tabel pasar dan tanpa hak apa pun pada `portfolio_positions` dan `upload_logs`. Tersisa: uji manual login `/portfolio` di situs hidup dan `npm run build`.)* Uji penolakan: jalankan `npm run check:security` setelah 010 (dan 011).
 
 Selesai bila: tidak ada tulis-data langsung dari browser (terpenuhi di kode) dan `check:security` melaporkan "Tidak ada celah kritis" setelah 010 dijalankan.
 
 ### FASE 3 — Tes, tipe, dan CI (S–M)
-- [ ] **3.1** *(skor "ideal" sudah dibetulkan di Fase 0; sisanya: ubah menjadi tes monotonisitas/batas)* Perbaiki `metrics.test.ts` (skor "ideal" tidak lagi 100 sejak bobot berubah): ganti dengan tes monotonisitas dan batas, bukan angka persis.
-- [ ] **3.2** Tes untuk `sop.ts`, `csv.ts` (kasus tepi tanggal/ticker), dan `valuation.ts` lintas skenario.
-- [ ] **3.3** Aktifkan `tsc --noEmit` dan ESLint dasar; kurangi `any` di `lib/` terlebih dulu (UI menyusul di Fase 9).
-- [ ] **3.4** GitHub Actions: `npm ci`, `npm test`, `tsc --noEmit`, `next build`.
-- [ ] **3.5** Satu perintah `npm run verify` yang menjalankan semuanya.
+- [x] **3.1** `tests/scoring.test.ts` (baru): bobot, batas 0–100, monotonisitas kedekatan, penalti Varian D satu per satu dan gabungan, kelayakan, persentil; tidak mengunci angka persis (itu tugas golden). Skor "ideal" di `metrics.test.ts` diketik sebagai `Metrics`.
+- [x] **3.2** `tests/csv.test.ts` (baru: ticker termasuk `COMPOSITE`→indeks, tanggal, baris, header BOM, dedupe), `tests/sop.test.ts` (Fase 1), `tests/portfolio-api.test.ts` (Fase 2). `valuation.test.ts` dipertahankan (36 pernyataan); fraksi BEI di `valuation.ts` kini memakai `sop.ts` (sebelumnya salinan ketiga).
+- [ ] **3.3** *(sebagian)* `tsc` penuh sudah ada: `npm run typecheck` memeriksa aplikasi dan juga `tests/`, `scripts/`, `src/lib/` lewat `tsconfig.tools.json` (selama ini tidak pernah diperiksa; menemukan 2 kesalahan tipe nyata, sudah dibetulkan). **Belum:** ESLint (butuh `npm i -D eslint@8 eslint-config-next@14` di mesinmu karena mengubah `package-lock.json`) dan pengurangan `any` di `lib/`.
+- [x] **3.4** `.github/workflows/ci.yml`: `npm ci`, typecheck, tes, `next build` (env palsu). *Belum pernah dijalankan di GitHub; periksa tab Actions setelah push.*
+- [x] **3.5** `npm run verify` = typecheck + tes. `npm test` kini memakai `tests/run-all.mjs` (menemukan tes otomatis, lintas-platform, tanpa peringatan Node).
 
-Selesai bila: `npm run verify` hijau lokal dan di CI.
+Selesai bila: `npm run verify` hijau lokal dan di CI. *Menunggu: kamu menjalankan `npm run verify` dan melihat hasil Actions.*
 
 ### FASE 4 — Proses Malam & kesehatan data (L)
 Karena data hanya dari CSV harian, di sinilah kualitas diamankan. Tujuan: satu klik setelah unggah, tanpa lupa langkah.
 
-- [ ] **4.1** `008_data_quality.sql` + `src/lib/quality.ts`. Deteksi: (a) tanggal CSV tidak berurutan/ganda/melompat > 1 hari bursa tanpa alasan, (b) jumlah ticker turun tajam dibanding hari sebelumnya, (c) lonjakan atau penurunan harga mencurigakan (mis. |close/prevClose − 1| > 35% dengan volume wajar → kemungkinan split/rights), (d) harga identik beruntun dan volume nol (saham beku), (e) OHLC tidak konsisten (sudah ada di `csv.ts`, dipakai ulang).
-- [ ] **4.2** `src/lib/pipeline.ts` + `/api/pipeline`: urutan langkah pasca-unggah, masing-masing berpotongan agar muat di batas 60 detik: `recompute → hitung skor → snapshot sinyal → evaluasi hasil sinyal → cek SL posisi terbuka`. Langkah yang belum ada ditandai "dilewati" dan diaktifkan oleh fase berikutnya (lihat kontrak).
-- [ ] **4.3** `UploadClient`: ubah menjadi alur bertahap dengan progres: Validasi file → Unggah → Proses → Ringkasan ("N ticker baru, M anomali, K Top Pick, X posisi dekat SL"). Tombol "Ulangi dari langkah gagal" (semua langkah idempoten).
-- [ ] **4.4** Halaman `/admin/health`: tanggal data terakhir, jumlah ticker per hari (grafik kecil), ticker stale, daftar `data_quality_flags` yang belum diselesaikan dengan tombol "tandai selesai / abaikan".
-- [ ] **4.5** Penanganan data terlewat: bila ada hari yang tidak diunggah, peringatkan dan jangan menghitung "umur sinyal" dari tanggal kalender; semua hitungan memakai **jumlah bar yang ada**.
-- [ ] **4.6** Ekspor cadangan: tombol di `/admin/health` mengunduh `prices` (CSV) agar ada salinan di luar Supabase.
+- [x] **4.1** `supabase/migrations/008_data_quality.sql` (`data_quality_flags`, view `data_daily_stats`) + `src/lib/quality.ts` + `tests/quality.test.ts`. Deteksi: akhir pekan, hari kerja terlewat (`GAP_HARI`), data ≤ tanggal terakhir (`DATA_LAMA`), jumlah ticker turun > 15% (`TICKER_HILANG`), lonjakan harga > 25% (`LONJAKAN`) dan pola mirip split/rights (`SPLIT_DICURIGAI`). **Belum:** deteksi saham "beku" (harga identik beruntun) karena butuh riwayat; dipindah ke 8.3.
+- [~] **4.2** `src/lib/pipeline.ts` (+ tes): `topPicksFromRows`, `positionsNearSl`, `summarizeNight`. **`/api/pipeline` belum dibuat:** langkah server (skor tersimpan, snapshot sinyal, evaluasi hasil) baru ada di Fase 5/6, jadi urutan unggah → hitung ulang → ringkasan dijalankan dari `UploadClient`. Rute server dibuat bila langkah-langkah itu butuh dipecah per potongan.
+- [x] **4.3** `UploadClient`: baca semua file → periksa kualitas (bandingkan dengan database) → konfirmasi bila ada temuan tinggi → simpan → hitung ulang → simpan temuan → ringkasan malam. Semua langkah idempoten (unggah ulang aman). *(Fase 4b: rincian temuan tinggi kini tampil di modal, bukan `window.confirm`.)* **Belum:** tombol "ulangi dari langkah gagal" (unggah ulang file yang sama sudah cukup).
+- [x] **4.4** `/admin/health` (`HealthClient`): kartu ringkas, grafik jumlah ticker 40 hari, daftar temuan dengan "Tandai selesai", ticker data lama.
+- [x] **4.5** Hari terlewat terdeteksi saat unggah. Hitungan umur tren/sinyal sudah berbasis jumlah bar (`barsInTrend`), bukan tanggal kalender; satu-satunya yang memakai selisih kalender adalah kolom tampilan `days_since_flip`.
+- [x] **4.6** Ekspor cadangan di `/admin/health` (format sama dengan unggahan, bisa dipakai memulihkan). *(Fase 4b: pilihan rentang tanggal, preset 30 hari/90 hari/1 tahun, "sejak cadangan terakhir", perkiraan jumlah baris.)*
 
-Selesai bila: unggah satu CSV → satu tombol → ringkasan; ticker anomali muncul di daftar; tes untuk `quality.ts`.
+Selesai bila: unggah satu CSV → ringkasan malam muncul; ticker anomali muncul di daftar; tes untuk `quality.ts`. *Menunggu: migrasi 008 dijalankan dan uji unggah oleh pengguna.*
 
 ### FASE 5 — Skor di server & performa (M)
 - [ ] **5.1** `005_daily_scores.sql`.
@@ -385,9 +386,9 @@ Perbarui bagian ini di akhir setiap sesi.
 |---|---|---|---|
 | 0 | **selesai kecuali 0.6** (tag `baseline-v0`, tindakan pengguna) | 12 Des 2026 | `npm test` hijau (lib, metrik, valuation, golden). Uji mutasi: mengubah bobot proximity 18→17 membuat golden gagal. |
 | 1 | **selesai kecuali 3 tindakan pengguna** (jalankan 003, `check_schema`, kirim hasil blok C dan D) | 12 Des 2026 | `npm test` hijau (lib, metrik, valuation, SOP + paritas, golden 8 mode). Refaktor backtest-sop ke `sop.ts` menghasilkan transaksi dan ekuitas identik di 8 mode (sha golden sama). |
-| 2 | **selesai di kode; menunggu 3 tindakan pengguna** (deploy, jalankan 010, `check:security`) | 12 Des 2026 | `npm test` hijau (+ `portfolio-api`). UI tidak dapat dijalankan di lingkungan pengembangan; hanya diperiksa sintaksnya. |
-| 3 | belum | | |
-| 4 | belum | | |
+| 2 | **selesai dan terverifikasi keamanannya** (tersisa uji manual `/portfolio` dan `npm run build`) | 12 Des 2026 | `npm test` hijau (+ `portfolio-api`). UI tidak dapat dijalankan di lingkungan pengembangan; hanya diperiksa sintaksnya. |
+| 3 | **selesai dan terverifikasi** (typecheck, tes, build, dan CI hijau di mesin pengguna; 3.3 ESLint ditunda) | 12 Des 2026 | `npm test`: 8 file tes lulus (11 dtk). Uji mutasi: mengubah penalti EMA50 0,88→0,89 membuat `scoring.test.ts` gagal. |
+| 4 | **selesai dan terverifikasi pengguna** (verify, build, unggah, anomali, `/admin/health`, ekspor 484 rb baris; 4.2 `/api/pipeline` dialihkan ke Fase 5/6) | 13 Des 2026 | Masukan pengguna dikerjakan di 4b (modal rincian, guard fraksi harga, ekspor berentang). |
 | 5 | belum | | |
 | 6 | belum | | |
 | 6B | belum | | |
@@ -404,6 +405,12 @@ Belum: pengguna menjalankan 003 + diagnostik dan mengirim hasil blok C dan D; si
 **Fase 1b (12 Des 2026).** Dari hasil Windows pengguna: (1) `tests/golden.test.ts` gagal karena `--import` diberi path `C:\...` (harus URL file://); diperbaiki + stderr subproses ditampilkan + `test:golden:update` memakai flag `--update` (bukan sintaks env var POSIX). (2) `check:schema` salah melaporkan "kolom kurang" padahal penyebabnya hak akses (service_role belum punya GRANT pada portfolio_positions dan view screener_latest); skrip kini menampilkan error asli dan 003 menambahkan grant service_role.
 **Fase 2 (12 Des 2026).** Selesai: `/api/portfolio`, `src/lib/portfolio-api.ts` + tes, `AdminLoginCard`, PortfolioManager/Screener/StockChart lewat API, batas upload, migrasi 010 dan 011, `scripts/check-security.ts`, `scripts/env.ts`. Belum: pengguna deploy kode, jalankan 010 (setelah deploy), jalankan `npm run check:security`, kirim hasil blok E `check_schema.sql`. Untuk Fase 3: `tsc` global tersedia di lingkungan pengembangan tetapi paket React/Next tidak, jadi tugas 3.3 harus dijalankan di mesin pengguna.
 
+**Fase 3 (12 Des 2026).** Selesai: `scoring.test.ts`, `csv.test.ts`, `tests/run-all.mjs`, `tsconfig.tools.json`, scripts `typecheck`/`verify`, `.github/workflows/ci.yml`, `.nvmrc`, perbaikan tipe di `tests/metrics.test.ts` dan `scripts/backtest.ts`, `valuation.ts` memakai `getIdxTick`, 003 mencabut hak view yang tak bermakna (REFERENCES/TRIGGER/TRUNCATE). Belum: ESLint dan pengurangan `any` (3.3), CI belum pernah dijalankan, `npm run typecheck` belum dicoba di mesin pengguna (sandbox tidak punya tipe React/Next sehingga file UI tidak bisa diperiksa tipenya di sini; kemungkinan ada temuan baru). Untuk Fase 4: tes baru cukup ditaruh di `tests/*.test.ts`.
+
+**Fase 4 (13 Des 2026).** Selesai: `quality.ts`, `pipeline.ts`, `/api/quality`, migrasi 008, `UploadClient` bertahap + ringkasan malam, `/admin/health` + ekspor cadangan, `tests/quality.test.ts`. Belum: `/api/pipeline` (ditunda), deteksi saham beku (8.3), tombol "ulangi dari langkah gagal". UI (`UploadClient`, `HealthClient`) hanya diperiksa sintaksnya di sandbox; typecheck penuh ada di mesin pengguna. Untuk Fase 5: `topPicksFromRows` sudah menghitung skor di klien dari `screener_latest`; Fase 5 memindahkannya ke server (`daily_scores`).
+
+**Fase 4b (13 Des 2026).** Masukan pengguna: (1) temuan tinggi harus bisa dilihat rinciannya SEBELUM memutuskan → modal `ReviewModal` di `UploadClient` (tombol Batal/Lanjutkan, Esc = batal); (2) saham harga rendah (Rp 1 → 2) salah ditandai → `findPriceAnomalies` mengabaikan perubahan ≤ 3 fraksi harga (`getIdxTick`); (3) ekspor cadangan 484 rb baris terlalu besar → rentang tanggal + preset + "sejak cadangan terakhir" (tersimpan di `localStorage` kunci `ans.backup.lastTo`). `tests/run-all.mjs` kini memperingatkan bila sebuah tes selesai tanpa keluaran apa pun: di mesin pengguna `valuation.test.ts` tidak mencetak "valuation OK" sejak runner baru (di sandbox mencetak); penyebab belum diketahui, menunggu hasil `node --experimental-strip-types --import ./tests/register.mjs tests/valuation.test.ts` dari pengguna.
+
 Terverifikasi (Fase 0): rerun backtest SL-7 pada CSV riil menghasilkan angka identik dengan acuan (Rp 1.392.933.294 / 420 transaksi), sehingga kode dan data saat ini konsisten dengan laporan lama. Belum: 0.6 tag `baseline-v0` (tindakan pengguna).
 File disentuh: lihat `PATCH-fase0.md` bagian B. Catatan untuk Fase 1: migrasi 003 hilang (butuh skema Supabase aktual dari pengguna: hasil `\d portfolio_positions` / Table Editor), `portfolio-advisor.ts` perlu diperiksa terhadap aturan SL-7, `backtest-sop.ts` adalah satu-satunya tempat aturan exit SL-7 saat ini.
 
@@ -415,6 +422,8 @@ File disentuh: lihat `PATCH-fase0.md` bagian B. Catatan untuk Fase 1: migrasi 00
 - 12 Des 2026 (Fase 1): migrasi 003 pada database BARU membuat `portfolio_positions` dengan RLS aktif tanpa policy publik (aman secara bawaan); pada database yang sudah berjalan hak akses tidak diubah.
 - 12 Des 2026 (Fase 1): tiga artefak perilaku (limit beli floating-point, breakeven lock backtest vs UI, pembulatan mundur 1 tick) SENGAJA dikunci agar hasil acuan tidak bergeser; dicatat di `docs/CORE.md` bagian 7 dan diuji di tugas 8.3.
 
+- 13 Des 2026 (Fase 4b): temuan harga yang hanya berbeda ≤ 3 fraksi tidak ditandai (saham gocap bergerak 1 tick = puluhan persen).
+- 12 Des 2026 (Fase 3): ESLint ditunda sampai pengguna menjalankan `npm i -D eslint@8 eslint-config-next@14` (mengubah `package-lock.json` yang tidak bisa dibuat ulang tanpa jaringan).
 - 12 Des 2026 (Fase 2): **portofolio hanya-admin** (baca dan tulis lewat `/api/portfolio`); pengunjung biasa tidak melihat penanda posisi di Screener/StockChart. Alasan: temuan diagnostik menunjukkan data posisi terbuka untuk siapa pun dengan kunci publik.
 
 _(tambahkan keputusan berikutnya di sini)_

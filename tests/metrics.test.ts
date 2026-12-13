@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { detectBullishPatterns } from "../src/lib/candles.ts";
-import { computeMetrics, adxAt, type VBar } from "../src/lib/metrics.ts";
+import { computeMetrics, adxAt, type Metrics, type VBar } from "../src/lib/metrics.ts";
 import { scoreMetrics, percentileMap } from "../src/lib/scoring.ts";
 import { toWeekly } from "../src/lib/timeframe.ts";
 import { supertrend } from "../src/lib/supertrend.ts";
@@ -48,9 +48,9 @@ assert.ok(adx > 0 && adx < 100);
 console.log(`metrics OK (${n} titik, ADX akhir ${adx.toFixed(1)})`);
 
 // ---- skor
-assert.equal(Object.values(WEIGHTS).reduce((a, b) => a + b, 0), 100);
+assert.equal((Object.values(WEIGHTS) as number[]).reduce((a, b) => a + b, 0), 100);
 // "Ideal" menurut bobot saat ini: semua komponen berbobot > 0 bernilai penuh dan tanpa penalti struktural.
-const ideal = { trend: 1 as const, distAtr: 1, rr: 3, barsInTrend: 10, adx: 30, aboveEma50: true, higherLow: true, retrace: 0.1, volRatio: 0.6, ret60: 0.2, avgValue20: 5e9, atrPct: 3, pattern: "Hammer", patternAge: 0, flips60: 0, er30: 0.5 };
+const ideal: Metrics = { trend: 1, distAtr: 1, rr: 3, barsInTrend: 10, adx: 30, aboveEma50: true, higherLow: true, retrace: 0.1, volRatio: 0.6, ret60: 0.2, avgValue20: 5e9, atrPct: 3, pattern: "Hammer", patternAge: 0, stLine: 950, slRiskPct: -5, flips60: 0, er30: 0.5 };
 const s1 = scoreMetrics(ideal, 1);
 assert.equal(s1.total, 100); assert.ok(s1.eligible);
 assert.ok(!scoreMetrics({ ...ideal, avgValue20: 1e6 }, 1).eligible);

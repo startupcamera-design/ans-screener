@@ -1,0 +1,12 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "incremental": false,
+    "plugins": [],
+    "types": ["node"]
+  },
+  "include": ["tests/**/*.ts", "scripts/**/*.ts", "src/lib/**/*.ts"],
+  "exclude": ["node_modules"]
+}

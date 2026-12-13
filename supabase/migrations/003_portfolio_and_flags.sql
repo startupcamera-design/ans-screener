@@ -83,6 +83,8 @@ left join last_flip f on f.ticker = r.ticker
 left join screener_metrics m on m.ticker = r.ticker and m.date = r.date
 where r.rn = 1;
 
+-- Cabut hak bawaan yang tidak bermakna untuk view (REFERENCES/TRIGGER/TRUNCATE), sisakan SELECT saja.
+revoke all on public.screener_latest from anon, authenticated, service_role;
 grant select on public.screener_latest to anon, authenticated;
 
 -- 4) Hak untuk service_role (kunci server). service_role melewati RLS tetapi tetap butuh GRANT.
