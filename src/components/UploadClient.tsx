@@ -242,6 +242,16 @@ export default function UploadClient() {
         scored = null;
         say(`! Skor belum tersimpan (sudah jalankan migrasi 005?): ${e.message ?? e}`);
       }
+      setProgress(96);
+
+      // ---- 4c) Forward test: evaluasi hasil sinyal (simulasi aturan SOP); gagal tidak menghentikan proses
+      say("Mengevaluasi hasil sinyal (forward test)…");
+      try {
+        const fw = await post("/api/forward", {});
+        say(`✓ Forward test: ${fw.evaluated} sinyal dievaluasi (${fw.done} selesai, ${fw.open} terbuka, ${fw.skipped} dibatalkan, ${fw.waiting} menunggu).`);
+      } catch (e: any) {
+        say(`! Forward test belum diperbarui (sudah jalankan migrasi 006?): ${e.message ?? e}`);
+      }
       setProgress(97);
 
       // ---- 5) Simpan temuan kualitas (tidak menggagalkan proses bila gagal)
@@ -304,6 +314,9 @@ export default function UploadClient() {
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold tracking-tight">Upload data harian</h1>
         <div className="flex items-center gap-4 text-sm">
+          <Link href="/forward" className="text-slate-500 hover:text-slate-800">
+            Forward test
+          </Link>
           <Link href="/admin/health" className="text-slate-500 hover:text-slate-800">
             Kesehatan data
           </Link>

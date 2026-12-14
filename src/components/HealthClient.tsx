@@ -221,9 +221,14 @@ export default function HealthClient() {
     <div className="mx-auto max-w-5xl space-y-5">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold tracking-tight">Kesehatan data</h1>
-        <Link href="/admin/upload" className="text-sm text-slate-500 hover:text-slate-800">
-          ← Upload data
-        </Link>
+        <div className="flex items-center gap-4 text-sm">
+          <Link href="/forward" className="text-slate-500 hover:text-slate-800">
+            Forward test
+          </Link>
+          <Link href="/admin/upload" className="text-slate-500 hover:text-slate-800">
+            ← Upload data
+          </Link>
+        </div>
       </div>
 
       {err && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{err}</div>}

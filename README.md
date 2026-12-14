@@ -9,7 +9,7 @@ grafik candlestick, banner kondisi IHSG, pantauan nilai wajar, manajer portofoli
 ## Setup
 
 1. **Supabase**: buat project → SQL Editor → jalankan **berurutan** file di `supabase/migrations/`:
-   `001_init.sql`, `002_metrics.sql`, `003_portfolio_and_flags.sql`, `004_watchlist.sql`, `005_daily_scores.sql`, `008_data_quality.sql`, lalu `010_lock_portfolio.sql`
+   `001_init.sql`, `002_metrics.sql`, `003_portfolio_and_flags.sql`, `004_watchlist.sql`, `005_daily_scores.sql`, `006_signal_outcomes.sql`, `008_data_quality.sql`, `012_screener_latest_fast.sql`, lalu `010_lock_portfolio.sql`
    (**setelah** kode Fase 2 ter-deploy) dan, opsional tetapi disarankan, `011_rls_market_tables.sql`.
    Cek hasilnya dengan `npm run check:schema` dan `supabase/diagnostics/check_schema.sql`.
 2. **Akun admin**: Authentication → Users → *Add user* (centang *Auto Confirm User*).
@@ -28,6 +28,7 @@ grafik candlestick, banner kondisi IHSG, pantauan nilai wajar, manajer portofoli
 - **Harian:** unggah 1 file CSV baru tanpa centang.
 - **Pemeriksaan kualitas** (otomatis saat unggah, sebelum data disimpan): tanggal akhir pekan atau hari kerja terlewat, jumlah ticker turun tajam (file tidak lengkap), lonjakan harga > 25% dan pola mirip stock split/rights. Temuan tinggi ditampilkan di jendela rincian (ticker, harga sebelum → sekarang, % perubahan, tautan ke grafik) sebelum kamu memutuskan menyimpan atau membatalkan; perubahan sebesar ≤ 3 fraksi harga (mis. Rp 1 → Rp 2) tidak ditandai. Semua temuan dicatat dan bisa ditinjau di `/admin/health`.
 - **Skor tersimpan:** setelah hitung ulang Supertrend, server menghitung skor semua saham pada tanggal terbaru dan menyimpannya di `daily_scores` (hanya yang lolos filter keras, plus penanda Top Pick). Itu dasar riwayat/forward test dan membuat halaman saham tidak lagi menarik seluruh tabel hanya untuk menghitung peringkat. Bisa dihitung ulang dari `/admin/health`.
+- **Forward test:** setelah skor tersimpan, server mensimulasikan aturan SOP (identik dengan backtest) untuk setiap Top Pick sejak migrasi 005/006 dan menyimpan hasilnya di `signal_outcomes`; lihat `/forward`. Setiap sinyal dievaluasi sendiri-sendiri (tanpa batas modal/slot).
 - **IHSG:** sertakan baris `COMPOSITE` di CSV yang sama. Ticker itu tampil di banner IHSG (bukan di daftar saham) dan dipakai sebagai rezim pasar di backtest. Nama ticker diatur lewat `INDEX_TICKER` di `src/lib/config.ts`.
 - Supertrend dihitung dari 400 bar terakhir per ticker agar ATR (RMA) konvergen mendekati TradingView.
 - Format CSV: `Ticker, Date/Time, Open, High, Low, Close, Volume(Unit)`.
@@ -41,6 +42,7 @@ grafik candlestick, banner kondisi IHSG, pantauan nilai wajar, manajer portofoli
 | `/watchlist` | Pantauan nilai wajar: lima level harga per saham (sangat under … sangat over) dan posisi harga saat ini. Ubah data butuh login admin. |
 | `/portfolio` | Portofolio & aksi besok (**wajib login admin**): posisi terbuka, saran aksi, pengaturan modal dan risiko (disimpan di browser). |
 | `/admin/upload` | Unggah CSV (admin): pemeriksaan kualitas data sebelum menyimpan, hitung ulang Supertrend, lalu **ringkasan malam** (Top Pick, posisi dekat SL, temuan data). |
+| `/forward` | Forward test (admin): hasil nyata ke depan dari Top Pick harian dibanding backtest (win rate, expectancy, profit factor, tanpa 3 terbaik, penilaian sesuai/di bawah acuan), daftar sinyal beserta statusnya. |
 | `/admin/health` | Kesehatan data (admin): tanggal terakhir, jumlah ticker per tanggal, ticker data lama, temuan kualitas yang belum selesai, dan ekspor cadangan harga (CSV, seluruhnya atau per rentang tanggal, termasuk "sejak cadangan terakhir"). |
 
 ## Skor saham (swing 1 minggu – 1 bulan)
@@ -99,7 +101,7 @@ supabase/diagnostics/          check_schema.sql (hanya membaca): kolom wajib, RL
 scripts/                       backtest.ts, backtest-sop.ts, portfolio-sim.ts, compare-sl.mjs, check-schema.ts, check-security.ts
 src/lib/                       logika murni (supertrend, csv, candles, metrics, scoring, valuation, portfolio-advisor, config, sop, variants ...)
                                sop.ts + variants.ts = satu-satunya sumber aturan entry/exit/alokasi SOP
-src/app/api/                   upload, recompute, scores, watchlist, portfolio, quality (semuanya hanya admin)
+src/app/api/                   upload, recompute, scores, forward, watchlist, portfolio, quality (semuanya hanya admin)
 src/components/                Screener, MarketBanner, StockChart, ScoreBreakdown, UploadClient, Watchlist, PortfolioManager, ...
 tests/                         `npm test`; tests/golden/ = fixture golden
 docs/                          CORE.md, backtest-archive/
