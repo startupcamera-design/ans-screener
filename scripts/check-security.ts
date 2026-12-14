@@ -16,6 +16,8 @@ const PROBES: Probe[] = [
   { table: "supertrend_daily", col: "ticker", patch: { atr: 0 }, filterVal: FAKE, mustBeLocked: false },
   { table: "screener_metrics", col: "ticker", patch: { adx: 0 }, filterVal: FAKE, mustBeLocked: false },
   { table: "watchlist", col: "ticker", patch: { note: "x" }, filterVal: FAKE, mustBeLocked: false },
+  { table: "daily_scores", col: "ticker", patch: { total: 0 }, filterVal: FAKE, mustBeLocked: false },
+  { table: "data_quality_flags", col: "ticker", patch: { message: "x" }, filterVal: FAKE, mustBeLocked: true },
   { table: "upload_logs", col: "filename", patch: { filename: "x" }, filterVal: FAKE, mustBeLocked: false },
 ];
 

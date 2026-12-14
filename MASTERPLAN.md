@@ -93,7 +93,7 @@ Semua migrasi berurutan, idempoten (`if not exists`), dan memberi `grant` sesuai
 | Migrasi | Isi | Dibuat di |
 |---|---|---|
 | `003_portfolio_and_flags.sql` | rekonstruksi: `portfolio_positions`, kolom `flips60`, `er30` di `screener_metrics`, view `screener_latest` diperbarui | Fase 1 |
-| `005_daily_scores.sql` | `daily_scores` | Fase 5 |
+| `005_daily_scores.sql` | `daily_scores` (baca publik, tulis service_role) | Fase 5 |
 | `006_signal_log.sql` | `signal_log`, `signal_outcomes` | Fase 6 |
 | `007_trade_journal.sql` | kolom tambahan di `portfolio_positions`, view `trade_stats` | Fase 7 |
 | `008_data_quality.sql` | `data_quality_flags` (tipe: GAP_HARI, AKHIR_PEKAN, DATA_LAMA, LONJAKAN, SPLIT_DICURIGAI, TICKER_HILANG), view `data_daily_stats`. `upload_logs` dan `ticker_meta` tidak diubah | Fase 4 |
@@ -103,8 +103,8 @@ Semua migrasi berurutan, idempoten (`if not exists`), dan memberi `grant` sesuai
 
 > Nomor migrasi mengikuti urutan *file*, bukan urutan fase. Fase 4 membuat `008` lebih awal dari `005`; itu tidak masalah karena tiap file mandiri.
 
-**`daily_scores`** (PK: `ticker, date, score_version`)
-`total int, raw_total int, penalty_mult numeric, eligible bool, parts jsonb, close numeric, st_line numeric, sl_risk_pct numeric, bars_in_trend int, avg_value20 numeric, ihsg_trend smallint, rs numeric`
+**`daily_scores`** (PK: `ticker, date, score_version`). Hanya baris eligible pada tanggal terbaru.
+`total smallint, raw_total smallint, penalty_mult numeric, rs numeric null, top_pick bool (lolos aturan champion), sl_risk_pct numeric null, bars_in_trend int, close numeric, st_line numeric null, avg_value20 numeric, ihsg_trend smallint null`. (`eligible`, `parts`, `penalties` dihapus dari rencana awal.)
 
 **`signal_log`** (unik: `ticker, signal_date, score_version`). Isinya **seluruh pool kandidat** (eligible, bullish, skor ≥ 60), bukan hanya Top Pick, supaya varian dengan ambang berbeda bisa diuji dari sinyal yang sama.
 `id uuid, ticker, signal_date date, score_version text, tier text (TOP|POOL; TOP = lolos aturan champion), rule_version text, metrics jsonb, score int, close numeric, entry_limit numeric, sl_price numeric, sl_risk_pct numeric, bars_in_trend int, ihsg_trend smallint, created_at`
@@ -146,7 +146,8 @@ Semua migrasi berurutan, idempoten (`if not exists`), dan memberi `grant` sesuai
 | `/forward` | hasil forward test sinyal harian | 6 |
 | `/performance` | performa transaksi nyata vs backtest | 7 |
 | `/api/quality` | GET temuan, POST simpan temuan (idempoten), PATCH tandai selesai; admin saja | 4 |
-| `/api/pipeline` | *(ditunda ke Fase 5/6)* langkah pasca-unggah berpotongan | 5/6 |
+| `/api/scores` | POST: hitung dan simpan skor tanggal terbaru ke `daily_scores` (admin, idempoten) | 5 |
+| `/api/pipeline` | *(ditunda ke Fase 6)* langkah pasca-unggah berpotongan (snapshot sinyal, evaluasi hasil) | 6 |
 | `/api/portfolio` | GET (daftar, filter `status`/`ticker`), POST (tambah), PATCH (ubah SL / tutup posisi), DELETE; admin saja | 2 |
 | `/lab` | perbandingan backtest dan forward test antar varian, pemantau perubahan pola | 6B |
 | `/admin/backtests` + `/api/backtests` | impor hasil backtest (JSON) dari komputer lokal (admin saja) | 6B |
@@ -216,13 +217,15 @@ Karena data hanya dari CSV harian, di sinilah kualitas diamankan. Tujuan: satu k
 Selesai bila: unggah satu CSV → ringkasan malam muncul; ticker anomali muncul di daftar; tes untuk `quality.ts`. *Menunggu: migrasi 008 dijalankan dan uji unggah oleh pengguna.*
 
 ### FASE 5 — Skor di server & performa (M)
-- [ ] **5.1** `005_daily_scores.sql`.
-- [ ] **5.2** Langkah pipeline "hitung skor": setelah `recompute` selesai untuk semua ticker, hitung persentil RS, skor semua ticker, dan simpan ke `daily_scores` dengan `SCORE_VERSION`. Rumus tetap memakai `scoreMetrics` yang ada.
-- [ ] **5.3** `Screener.tsx`, `StockChart.tsx`, `PortfolioManager.tsx` membaca skor dari `daily_scores` (bukan menghitung ulang di browser). Rincian bagian skor dari kolom `parts`.
-- [ ] **5.4** Tes paritas: skor server = skor `scoreMetrics` langsung pada data referensi.
-- [ ] **5.5** Ukur waktu muat halaman utama sebelum dan sesudah; catat di PROGRESS.
+Catatan desain: menghitung skor di browser murah (milidetik); biayanya ada pada MENARIK data. `Screener` dan `PortfolioManager` memang butuh metrik semua baris untuk filter, jadi tetap menghitung skor sendiri (kode yang sama, paritas dijaga tes). Keuntungan nyata ada di (a) riwayat skor tersimpan dan (b) halaman saham, yang tadinya menarik seluruh `screener_latest` (±1.100 baris) hanya demi satu peringkat.
 
-Selesai bila: halaman utama tidak lagi menarik dan menghitung seluruh `screener_latest` di browser; paritas lulus.
+- [x] **5.1** `supabase/migrations/005_daily_scores.sql`: hanya baris yang lolos filter keras (bullish + likuid) pada tanggal terbaru; tanpa kolom `parts` (rincian komponen dihitung ulang dari metrik, bukan disimpan, supaya tabel kecil). Baca publik, tulis hanya service_role.
+- [x] **5.2** `src/lib/scores.ts` (`computeDailyScores`) + `/api/scores` (admin; upsert per 500, membersihkan baris basi untuk tanggal yang sama; idempoten). Dipanggil `UploadClient` setelah hitung ulang Supertrend, dan lewat tombol "Hitung ulang skor" di `/admin/health`. `pipeline.topPicksFromRows` kini memakai fungsi yang sama.
+- [x] **5.3** `StockChart` memakai `daily_scores` (peringkat RS + tanggal terbaru) dan 1 baris rezim IHSG, bukan menarik seluruh `screener_latest`; **jatuh kembali ke cara lama** bila `daily_scores` kosong (sebelum Proses Malam pertama). Ringkasan malam memakai hasil `/api/scores`. *`Screener` dan `PortfolioManager` sengaja tidak diubah (lihat catatan desain).*
+- [x] **5.4** `tests/scores.test.ts`: paritas skor tersimpan = `metricsFromDb → scoreMetrics` dengan persentil RS (46 saham lolos dari 101, 3 Top Pick pada data uji), filter (stale, indeks, tidak likuid), bentuk nilai kolom, Top Pick identik dengan ringkasan malam, deterministik.
+- [ ] **5.5** Ukur waktu muat halaman saham sebelum dan sesudah (DevTools → Network → ukuran/waktu permintaan `screener_latest`). *Menunggu kamu; aku tidak bisa mengukur di browser.*
+
+Selesai bila: halaman saham tidak lagi menarik seluruh `screener_latest`; paritas lulus. *Menunggu: migrasi 005, deploy, satu kali Proses Malam (atau tombol "Hitung ulang skor"), dan pengukuran 5.5.*
 
 ### FASE 6 — Log sinyal harian & forward test (M)
 Ini fitur yang paling bernilai untuk membuktikan screener di luar data yang dipakai untuk menyetelnya.
@@ -388,8 +391,8 @@ Perbarui bagian ini di akhir setiap sesi.
 | 1 | **selesai kecuali 3 tindakan pengguna** (jalankan 003, `check_schema`, kirim hasil blok C dan D) | 12 Des 2026 | `npm test` hijau (lib, metrik, valuation, SOP + paritas, golden 8 mode). Refaktor backtest-sop ke `sop.ts` menghasilkan transaksi dan ekuitas identik di 8 mode (sha golden sama). |
 | 2 | **selesai dan terverifikasi keamanannya** (tersisa uji manual `/portfolio` dan `npm run build`) | 12 Des 2026 | `npm test` hijau (+ `portfolio-api`). UI tidak dapat dijalankan di lingkungan pengembangan; hanya diperiksa sintaksnya. |
 | 3 | **selesai dan terverifikasi** (typecheck, tes, build, dan CI hijau di mesin pengguna; 3.3 ESLint ditunda) | 12 Des 2026 | `npm test`: 8 file tes lulus (11 dtk). Uji mutasi: mengubah penalti EMA50 0,88→0,89 membuat `scoring.test.ts` gagal. |
-| 4 | **selesai dan terverifikasi pengguna** (verify, build, unggah, anomali, `/admin/health`, ekspor 484 rb baris; 4.2 `/api/pipeline` dialihkan ke Fase 5/6) | 13 Des 2026 | Masukan pengguna dikerjakan di 4b (modal rincian, guard fraksi harga, ekspor berentang). |
-| 5 | belum | | |
+| 4 | **selesai dan terverifikasi pengguna (termasuk 4b)** (verify, build, unggah, anomali, `/admin/health`, ekspor 484 rb baris; 4.2 `/api/pipeline` dialihkan ke Fase 5/6) | 13 Des 2026 | Masukan pengguna dikerjakan di 4b (modal rincian, guard fraksi harga, ekspor berentang). |
+| 5 | **selesai di kode; menunggu migrasi 005, Proses Malam pertama, dan pengukuran 5.5** | 13 Des 2026 | `npm test`: 10 file tes lulus (+ `scores`). |
 | 6 | belum | | |
 | 6B | belum | | |
 | 7 | belum | | |
@@ -410,6 +413,8 @@ Belum: pengguna menjalankan 003 + diagnostik dan mengirim hasil blok C dan D; si
 **Fase 4 (13 Des 2026).** Selesai: `quality.ts`, `pipeline.ts`, `/api/quality`, migrasi 008, `UploadClient` bertahap + ringkasan malam, `/admin/health` + ekspor cadangan, `tests/quality.test.ts`. Belum: `/api/pipeline` (ditunda), deteksi saham beku (8.3), tombol "ulangi dari langkah gagal". UI (`UploadClient`, `HealthClient`) hanya diperiksa sintaksnya di sandbox; typecheck penuh ada di mesin pengguna. Untuk Fase 5: `topPicksFromRows` sudah menghitung skor di klien dari `screener_latest`; Fase 5 memindahkannya ke server (`daily_scores`).
 
 **Fase 4b (13 Des 2026).** Masukan pengguna: (1) temuan tinggi harus bisa dilihat rinciannya SEBELUM memutuskan → modal `ReviewModal` di `UploadClient` (tombol Batal/Lanjutkan, Esc = batal); (2) saham harga rendah (Rp 1 → 2) salah ditandai → `findPriceAnomalies` mengabaikan perubahan ≤ 3 fraksi harga (`getIdxTick`); (3) ekspor cadangan 484 rb baris terlalu besar → rentang tanggal + preset + "sejak cadangan terakhir" (tersimpan di `localStorage` kunci `ans.backup.lastTo`). `tests/run-all.mjs` kini memperingatkan bila sebuah tes selesai tanpa keluaran apa pun: di mesin pengguna `valuation.test.ts` tidak mencetak "valuation OK" sejak runner baru (di sandbox mencetak); penyebab belum diketahui, menunggu hasil `node --experimental-strip-types --import ./tests/register.mjs tests/valuation.test.ts` dari pengguna.
+
+**Fase 5 (13 Des 2026).** Selesai: 005, `scores.ts`, `/api/scores`, `UploadClient` (langkah skor + ringkasan dari hasilnya), `StockChart` (daily_scores + fallback), kartu "Skor tersimpan" + tombol hitung ulang di `/admin/health`, `tests/scores.test.ts`, `check-schema`/`check-security` mencakup tabel baru (005, 008). Teka-teki "valuation OK" hilang: terselesaikan, bukan masalah tes; keluaran proses anak dengan `stdio: inherit` hilang di konsol Windows, runner baru menangkap dan mencetaknya. Untuk Fase 6: `daily_scores` hanya berisi baris eligible tanggal terbaru dan riwayatnya baru mulai terkumpul sejak malam pertama; log sinyal (pool skor ≥ 60) dapat dibuat dari `computeDailyScores` yang sama, ditambah metrik (usia tren, jarak ST, likuiditas) dari `screener_latest`.
 
 Terverifikasi (Fase 0): rerun backtest SL-7 pada CSV riil menghasilkan angka identik dengan acuan (Rp 1.392.933.294 / 420 transaksi), sehingga kode dan data saat ini konsisten dengan laporan lama. Belum: 0.6 tag `baseline-v0` (tindakan pengguna).
 File disentuh: lihat `PATCH-fase0.md` bagian B. Catatan untuk Fase 1: migrasi 003 hilang (butuh skema Supabase aktual dari pengguna: hasil `\d portfolio_positions` / Table Editor), `portfolio-advisor.ts` perlu diperiksa terhadap aturan SL-7, `backtest-sop.ts` adalah satu-satunya tempat aturan exit SL-7 saat ini.

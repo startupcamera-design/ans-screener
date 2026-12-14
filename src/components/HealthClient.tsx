@@ -5,6 +5,7 @@ import Link from "next/link";
 import { fetchAll, supabaseBrowser } from "@/lib/supabase-browser";
 import { useAdmin } from "@/lib/use-admin";
 import { INDEX_TICKER } from "@/lib/config";
+import { SCORE_VERSION } from "@/lib/sop";
 import { sortFlags, summarizeFlags, type Severity } from "@/lib/quality";
 import AdminLoginCard from "./AdminLoginCard";
 
@@ -36,6 +37,9 @@ export default function HealthClient() {
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [exportMsg, setExportMsg] = useState("");
+  const [scoreInfo, setScoreInfo] = useState<{ date: string; n: number; picks: number } | null>(null);
+  const [scoring, setScoring] = useState(false);
+  const [scoreMsg, setScoreMsg] = useState("");
   const [expFrom, setExpFrom] = useState("");
   const [expTo, setExpTo] = useState("");
   const [expCount, setExpCount] = useState<number | null>(null);
@@ -103,6 +107,16 @@ export default function HealthClient() {
       setLatestDate(mx);
       setStale(rows.filter((r) => r.date < (mx ?? "")).map((r) => ({ ticker: r.ticker as string, date: r.date as string })).sort((a, b) => (a.date < b.date ? -1 : 1)));
       setFlags((fl.flags ?? []) as FlagRow[]);
+      // Skor tersimpan (daily_scores): tanggal terakhir, jumlah, dan jumlah Top Pick
+      const sd = await db.from("daily_scores").select("date").eq("score_version", SCORE_VERSION).order("date", { ascending: false }).limit(1).maybeSingle();
+      if (!sd.error && sd.data) {
+        const d = sd.data.date as string;
+        const [c1, c2] = await Promise.all([
+          db.from("daily_scores").select("ticker", { count: "exact", head: true }).eq("date", d).eq("score_version", SCORE_VERSION),
+          db.from("daily_scores").select("ticker", { count: "exact", head: true }).eq("date", d).eq("score_version", SCORE_VERSION).eq("top_pick", true),
+        ]);
+        setScoreInfo({ date: d, n: c1.count ?? 0, picks: c2.count ?? 0 });
+      } else setScoreInfo(null);
       if (fl.error) setErr(`Temuan kualitas tidak dapat dimuat: ${fl.error} (sudah jalankan migrasi 008?)`);
     } catch (e: any) {
       setErr(e.message ?? String(e));
@@ -114,6 +128,21 @@ export default function HealthClient() {
   useEffect(() => {
     load();
   }, [load]);
+
+  async function recomputeScores() {
+    setScoring(true);
+    setScoreMsg("Menghitung…");
+    try {
+      const r = await admin.call("POST", "/api/scores", {});
+      setScoreMsg(`Selesai: ${r.scored} saham diberi skor, ${r.topPicks.length} Top Pick (${r.date}).`);
+      await load();
+    } catch (e: any) {
+      setScoreMsg("");
+      setErr(`Hitung skor gagal: ${e.message ?? e}`);
+    } finally {
+      setScoring(false);
+    }
+  }
 
   async function resolve(id: number) {
     try {
@@ -271,6 +300,24 @@ export default function HealthClient() {
           </div>
         </details>
       )}
+
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="text-sm font-semibold text-slate-800">Skor tersimpan</h2>
+        <p className="mt-1 text-xs text-slate-500">
+          Skor harian dihitung server setiap selesai unggah dan disimpan sebagai riwayat (dasar log sinyal dan forward test). Gunakan tombol ini bila perlu menghitung ulang tanpa mengunggah data.
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <span className="text-sm text-slate-800">
+            {scoreInfo
+              ? `Terakhir: ${scoreInfo.date} · ${scoreInfo.n.toLocaleString("id-ID")} saham · ${scoreInfo.picks} Top Pick`
+              : "Belum ada skor tersimpan (jalankan migrasi 005, lalu unggah data atau tekan tombol)."}
+          </span>
+          <button onClick={recomputeScores} disabled={scoring} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-60">
+            {scoring ? "Menghitung…" : "Hitung ulang skor"}
+          </button>
+          <span className="text-xs text-slate-500">{scoreMsg}</span>
+        </div>
+      </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-4">
         <h2 className="text-sm font-semibold text-slate-800">Cadangan data harga</h2>

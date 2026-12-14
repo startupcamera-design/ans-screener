@@ -17,6 +17,12 @@ const REQUIRED: Record<string, string[]> = {
     "id", "ticker", "buy_date", "buy_price", "lots", "sl_installed", "notes", "status", "sell_date", "sell_price", "exit_reason",
   ],
   watchlist: ["ticker", "v_very_under", "v_under", "v_fair", "v_over", "v_very_over"],
+  data_quality_flags: ["id", "ticker", "date", "type", "severity", "message", "detail", "resolved"], // migrasi 008
+  data_daily_stats: ["date", "n_tickers"], // migrasi 008
+  daily_scores: [
+    "ticker", "date", "score_version", "total", "raw_total", "penalty_mult", "rs", "top_pick", "sl_risk_pct",
+    "bars_in_trend", "close", "st_line", "avg_value20", "ihsg_trend",
+  ], // migrasi 005
   screener_latest: [
     "ticker", "date", "close", "volume", "change_pct", "trend", "signal", "line", "prs", "atr", "days_since_flip",
     "dist_atr", "rr", "bars_in_trend", "adx", "above_ema50", "higher_low", "retrace", "vol_ratio", "ret60",

@@ -232,6 +232,18 @@ export default function UploadClient() {
       }
       say(`✓ Selesai.${insufficient ? ` ${insufficient} ticker punya <10 bar sehingga belum dihitung.` : ""}`);
 
+      // ---- 4b) Hitung dan simpan skor harian di server (daily_scores); gagal tidak menghentikan proses
+      say("Menghitung dan menyimpan skor…");
+      let scored: { date: string | null; scored: number; topPicks: { ticker: string; score: number }[] } | null = null;
+      try {
+        scored = await post("/api/scores", {});
+        say(`✓ Skor tersimpan: ${scored!.scored} saham (${scored!.topPicks.length} Top Pick) untuk ${scored!.date}.`);
+      } catch (e: any) {
+        scored = null;
+        say(`! Skor belum tersimpan (sudah jalankan migrasi 005?): ${e.message ?? e}`);
+      }
+      setProgress(97);
+
       // ---- 5) Simpan temuan kualitas (tidak menggagalkan proses bila gagal)
       if (flags.length > 0) {
         try {
@@ -245,8 +257,11 @@ export default function UploadClient() {
       say("Menyusun ringkasan…");
       let night: NightSummary | null = null;
       try {
-        const rows = await fetchAll<any>((from, to) => db.from("screener_latest").select("*").range(from, to));
-        const { date, picks } = topPicksFromRows(rows);
+        // Bila skor tersimpan berhasil, cukup kolom ringan; bila tidak, hitung Top Pick di browser (cara lama)
+        const rows = await fetchAll<any>((from, to) =>
+          db.from("screener_latest").select(scored ? "ticker,date,close" : "*").range(from, to)
+        );
+        const { date, picks } = scored ? { date: scored.date, picks: scored.topPicks } : topPicksFromRows(rows);
         const closeByTicker = new Map<string, number>(rows.filter((r) => r.date === date).map((r): [string, number] => [r.ticker as string, Number(r.close)]));
         let nearSl: { ticker: string; hit: boolean }[] | null = null;
         try {

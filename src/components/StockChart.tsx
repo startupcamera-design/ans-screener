@@ -22,7 +22,7 @@ import {
   type PositionRow,
   type TradingPrefs,
 } from "@/lib/portfolio-advisor";
-import { SOP_BENCHMARK_CONFIG, entryLimitPrice } from "@/lib/sop";
+import { SCORE_VERSION, SOP_BENCHMARK_CONFIG, entryLimitPrice } from "@/lib/sop";
 import ScoreBreakdown from "./ScoreBreakdown";
 
 const GREEN = "#059669";
@@ -89,7 +89,7 @@ const [levels, setLevels] = useState<Levels | null>(null);
     (async () => {
       try {
         const db = supabaseBrowser();
-        const [p, r, all] = await Promise.all([
+        const [p, r] = await Promise.all([
           db
             .from("prices")
             .select("date,open,high,low,close,volume")
@@ -97,9 +97,6 @@ const [levels, setLevels] = useState<Levels | null>(null);
             .order("date", { ascending: false })
             .limit(700),
           db.from("screener_latest").select("*").eq("ticker", ticker).maybeSingle(),
-          fetchAll<any>((from, to) =>
-            db.from("screener_latest").select("ticker,date,ret60,trend").range(from, to)
-          ),
         ]);
         if (p.error) throw new Error(p.error.message);
         if (r.error) throw new Error(r.error.message);
@@ -116,20 +113,44 @@ const [levels, setLevels] = useState<Levels | null>(null);
         );
         setRow(r.data);
 
-        const idxRow = all.find((x) => x.ticker === INDEX_TICKER);
-        if (idxRow && idxRow.trend !== null && idxRow.trend !== undefined) {
-          setIhsgBullish(Number(idxRow.trend) === 1);
+        // Konteks pasar: rezim IHSG (1 baris) + peringkat kekuatan relatif dari skor tersimpan (1-2 baris).
+        // Sebelum Proses Malam pertama setelah migrasi 005, dipakai cara lama (menarik seluruh screener_latest).
+        let latest = "";
+        let rsVal: number | null = null;
+        const idxRes = await db.from("screener_latest").select("trend").eq("ticker", INDEX_TICKER).maybeSingle();
+        if (idxRes.data && idxRes.data.trend !== null && idxRes.data.trend !== undefined) {
+          setIhsgBullish(Number(idxRes.data.trend) === 1);
         }
-
-        const list = all.filter((x) => x.ticker !== INDEX_TICKER);
-        const latest = list.reduce((mx, x) => (x.date > mx ? x.date : mx), "");
-        const pm = percentileMap(
-          list.map((x) => ({
-            key: x.ticker,
-            value: x.date === latest && x.ret60 !== null ? Number(x.ret60) : null,
-          }))
-        );
-        setRs(pm.get(ticker) ?? null);
+        const lastScore = await db
+          .from("daily_scores")
+          .select("date")
+          .eq("score_version", SCORE_VERSION)
+          .order("date", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (!lastScore.error && lastScore.data) {
+          latest = lastScore.data.date;
+          const mine = await db
+            .from("daily_scores")
+            .select("rs")
+            .eq("ticker", ticker)
+            .eq("date", latest)
+            .eq("score_version", SCORE_VERSION)
+            .maybeSingle();
+          rsVal = mine.data && mine.data.rs !== null && mine.data.rs !== undefined ? Number(mine.data.rs) : null;
+        } else {
+          const all = await fetchAll<any>((from, to) => db.from("screener_latest").select("ticker,date,ret60,trend").range(from, to));
+          const list = all.filter((x) => x.ticker !== INDEX_TICKER);
+          latest = list.reduce((mx, x) => (x.date > mx ? x.date : mx), "");
+          const pm = percentileMap(
+            list.map((x) => ({
+              key: x.ticker,
+              value: x.date === latest && x.ret60 !== null ? Number(x.ret60) : null,
+            }))
+          );
+          rsVal = pm.get(ticker) ?? null;
+        }
+        setRs(rsVal);
         setStale(!!r.data && r.data.date < latest);
       } catch (e: any) {
         setErr(e.message ?? String(e));
