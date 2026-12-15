@@ -74,3 +74,38 @@ export function compareToBacktest(s: OutcomeSummary, ref: { expectancyPct: numbe
 export function sinceDate<T extends { signal_date: string }>(rows: T[], since: string | null): T[] {
   return since ? rows.filter((r) => r.signal_date >= since) : rows;
 }
+
+export type PairedRow = { ticker: string; signal_date: string; status: string; pnl_pct: number | null };
+
+/**
+ * Bandingkan challenger dengan champion pada SINYAL YANG SAMA (ticker + tanggal sinyal), hanya transaksi yang selesai di keduanya.
+ * Selisih berpasangan jauh lebih peka daripada membandingkan dua rata-rata terpisah. Sinyal yang hanya ada di salah satu varian
+ * (karena aturan entry berbeda) dilaporkan terpisah.
+ */
+export function pairedDiff(champ: PairedRow[], chall: PairedRow[]): {
+  pairs: number;
+  meanDiff: number | null; // rata-rata (challenger − champion) dalam poin persen
+  z: number | null;
+  onlyChampN: number;
+  onlyChampAvg: number | null;
+  onlyChallN: number;
+  onlyChallAvg: number | null;
+} {
+  const key = (r: PairedRow) => `${r.ticker}|${r.signal_date}`;
+  const done = (rows: PairedRow[]) => new Map(rows.filter((r) => r.status === "DONE" && r.pnl_pct !== null).map((r) => [key(r), Number(r.pnl_pct)] as [string, number]));
+  const a = done(champ);
+  const b = done(chall);
+  const diffs: number[] = [];
+  for (const [k, va] of a) if (b.has(k)) diffs.push((b.get(k) as number) - va);
+  const only = (m: Map<string, number>, other: Map<string, number>) => [...m].filter(([k]) => !other.has(k)).map(([, v]) => v);
+  const oc = only(a, b);
+  const oh = only(b, a);
+  const avg = (x: number[]) => (x.length ? mean(x) : null);
+  const md = diffs.length ? mean(diffs) : null;
+  let z: number | null = null;
+  if (diffs.length >= 10 && md !== null) {
+    const sd = Math.sqrt(diffs.reduce((s, x) => s + (x - md) ** 2, 0) / (diffs.length - 1));
+    z = sd > 0 ? md / (sd / Math.sqrt(diffs.length)) : null;
+  }
+  return { pairs: diffs.length, meanDiff: md, z, onlyChampN: oc.length, onlyChampAvg: avg(oc), onlyChallN: oh.length, onlyChallAvg: avg(oh) };
+}

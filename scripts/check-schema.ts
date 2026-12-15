@@ -17,6 +17,7 @@ const REQUIRED: Record<string, string[]> = {
     "id", "ticker", "buy_date", "buy_price", "lots", "sl_installed", "notes", "status", "sell_date", "sell_price", "exit_reason",
   ],
   watchlist: ["ticker", "v_very_under", "v_under", "v_fair", "v_over", "v_very_over"],
+  backtest_runs: ["id", "variant_id", "label", "params", "data_from", "data_to", "code_hash", "capital", "trades", "equity", "imported_at"], // migrasi 009
   data_quality_flags: ["id", "ticker", "date", "type", "severity", "message", "detail", "resolved"], // migrasi 008
   data_daily_stats: ["date", "n_tickers"], // migrasi 008
   signal_outcomes: [

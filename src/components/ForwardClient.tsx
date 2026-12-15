@@ -134,9 +134,14 @@ export default function ForwardClient() {
             tanpa batas modal/slot, dengan biaya beli 0,15% + jual 0,25%.
           </p>
         </div>
-        <Link href="/admin/upload" className="text-sm text-slate-500 hover:text-slate-800">
-          ← Upload data
-        </Link>
+        <div className="flex items-center gap-4 text-sm">
+          <Link href="/lab" className="text-slate-500 hover:text-slate-800">
+            Lab strategi
+          </Link>
+          <Link href="/admin/upload" className="text-slate-500 hover:text-slate-800">
+            ← Upload data
+          </Link>
+        </div>
       </div>
 
       {err && <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{err}</div>}

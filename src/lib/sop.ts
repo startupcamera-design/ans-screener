@@ -117,6 +117,7 @@ export type TopPickInput = {
   score: number | null;
   slRiskPct: number | null; // hasil stDistance().riskPct
   barsInTrend: number | null;
+  close?: number; // untuk filter harga minimal (varian dengan entry.minPrice > 0)
 };
 
 /** Syarat Top Pick (entry SOP): skor, bullish, usia tren, jarak ST. Cek "sudah punya posisi" dilakukan pemanggil. */
@@ -124,6 +125,7 @@ export function isTopPick(c: TopPickInput, p: VariantParams = C): boolean {
   if (c.volume <= 0 || !c.eligible || c.trend !== 1 || !c.hasMetrics || c.stLine === null) return false;
   if ((c.score ?? 0) < p.entry.minScore) return false;
   if (c.slRiskPct === null || c.slRiskPct < -p.entry.maxStDistPct) return false;
+  if (p.entry.minPrice > 0 && c.close !== undefined && c.close < p.entry.minPrice) return false;
   const age = c.barsInTrend ?? 0;
   if (age < p.entry.ageMin || age > p.entry.ageMax) return false;
   return true;

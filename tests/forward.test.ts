@@ -9,7 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { INDEX_TICKER, ST_MULT, ST_PERIOD } from "../src/lib/config.ts";
 import { normalizeTicker, validateRow } from "../src/lib/csv.ts";
 import { FEE_BUY, FEE_SELL, outcomeRow, simulateTrade, type FwdBar } from "../src/lib/forward.ts";
-import { BACKTEST_REF, compareToBacktest, sinceDate, summarizeOutcomes } from "../src/lib/forward-stats.ts";
+import { BACKTEST_REF, compareToBacktest, pairedDiff, sinceDate, summarizeOutcomes } from "../src/lib/forward-stats.ts";
 import { computeMetrics, type VBar } from "../src/lib/metrics.ts";
 import { variantByMode } from "../src/lib/variants.ts";
 import { supertrend } from "../src/lib/supertrend.ts";
@@ -125,6 +125,20 @@ assert.equal(compareToBacktest(many(BACKTEST_REF.expectancyPct)).verdict, "SESUA
 assert.equal(compareToBacktest(many(-1)).verdict, "JAUH_DI_BAWAH");
 assert.equal(compareToBacktest(many(1.9)).verdict, "DI_BAWAH");
 assert.equal(compareToBacktest(many(6)).verdict, "DI_ATAS");
+// perbandingan berpasangan challenger vs champion
+const pr = (t: string, d: string, pnl: number | null, status = "DONE") => ({ ticker: t, signal_date: d, status, pnl_pct: pnl });
+const champ = [pr("A", "d1", 5), pr("B", "d1", -4), pr("C", "d2", 10), pr("D", "d2", null, "OPEN"), pr("E", "d3", 7)];
+const chall = [pr("A", "d1", 6), pr("B", "d1", -4), pr("C", "d2", 8), pr("F", "d3", 3), pr("D", "d2", 1)];
+let pd = pairedDiff(champ, chall);
+assert.equal(pd.pairs, 3); // A, B, C (D belum selesai di champion)
+near(pd.meanDiff, (1 + 0 - 2) / 3, 1e-9);
+assert.deepEqual([pd.onlyChampN, pd.onlyChampAvg, pd.onlyChallN, pd.onlyChallAvg], [1, 7, 2, 2]); // E hanya champion; F dan D (selesai) hanya challenger
+assert.equal(pd.z, null); // < 10 pasangan: tanpa z
+const many2 = Array.from({ length: 20 }, (_, i) => pr(`T${i}`, "d1", i % 2 ? 4 : -2));
+pd = pairedDiff(many2, many2.map((r, i) => ({ ...r, pnl_pct: Number(r.pnl_pct) + (i % 5 === 0 ? 1.5 : 0.5) })));
+assert.equal(pd.pairs, 20);
+assert.ok(pd.meanDiff! > 0.5 && pd.z! > 2);
+assert.deepEqual(pairedDiff([], []), { pairs: 0, meanDiff: null, z: null, onlyChampN: 0, onlyChampAvg: null, onlyChallN: 0, onlyChallAvg: null });
 console.log("forward-stats OK");
 
 /* ================= paritas dengan backtest-sop ================= */

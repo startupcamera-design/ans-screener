@@ -98,7 +98,7 @@ Semua migrasi berurutan, idempoten (`if not exists`), dan memberi `grant` sesuai
 | `006_signal_outcomes.sql` | `signal_outcomes` (hasil simulasi per sinyal; admin saja). `signal_log` dihapus dari rencana: `daily_scores` sudah menjadi log sinyal | Fase 6 |
 | `007_trade_journal.sql` | kolom tambahan di `portfolio_positions`, view `trade_stats` | Fase 7 |
 | `008_data_quality.sql` | `data_quality_flags` (tipe: GAP_HARI, AKHIR_PEKAN, DATA_LAMA, LONJAKAN, SPLIT_DICURIGAI, TICKER_HILANG), view `data_daily_stats`. `upload_logs` dan `ticker_meta` tidak diubah | Fase 4 |
-| `009_strategy_lab.sql` | `strategy_variants`, `backtest_runs` | Fase 6B |
+| `009_backtest_runs.sql` | `backtest_runs` (admin saja). `strategy_variants` dihapus dari rencana: peran varian tinggal di kode (`variants.ts`), promosi = perubahan kode + catatan, jejak audit di git | Fase 6B |
 | `010_lock_portfolio.sql` | cabut akses publik `portfolio_positions` (hanya service_role) | Fase 2 |
 | `011_rls_market_tables.sql` | RLS + policy baca + cabut hak tulis pada tabel pasar (opsional) | Fase 2 |
 
@@ -109,9 +109,6 @@ Semua migrasi berurutan, idempoten (`if not exists`), dan memberi `grant` sesuai
 
 **`signal_outcomes`** (PK: `ticker, signal_date, score_version, variant_id`; FK ke `daily_scores`, cascade). Satu baris per sinyal per varian yang lolos aturan entry varian itu.
 `rule_version, status (WAITING|OPEN|DONE|SKIPPED), skipped_reason (GAP_UP|NO_TRADE|SL_AT_ENTRY|LOTS), entry_date, entry_price, lots, exit_date, exit_price (rata-rata, termasuk TP parsial), exit_reason (AUTO_SL_INTRADAY|BEARISH_FLIP|TIME_STOP), pnl_pct (bersih biaya), partial_tp, holding_bars, last_date, last_close, open_pnl_pct, pending_exit, active_sl, mae, mfe, r5, r10, r20, signal_score, signal_close, evaluated_at`. DONE dan SKIPPED final (tidak dihitung ulang); WAITING dan OPEN dievaluasi ulang tiap malam.
-
-**`strategy_variants`** (PK: `id text`)
-`label text, role text (CHAMPION|CHALLENGER|ARCHIVE), params jsonb (entry/exit/alokasi, lihat variants.ts), notes text, created_at`
 
 **`backtest_runs`** (PK: `id uuid`; unik: `variant_id, data_to, code_hash`)
 `variant_id text, label text, run_at timestamptz, data_from date, data_to date, n_files int, n_tickers int, summary jsonb, yearly jsonb, quarterly jsonb, exit_breakdown jsonb, equity jsonb, trades jsonb, source text (CLI|IMPORT), code_hash text`
@@ -133,8 +130,8 @@ Semua migrasi berurutan, idempoten (`if not exists`), dan memberi `grant` sesuai
 | `src/lib/forward-stats.ts` | `summarizeOutcomes`, `compareToBacktest`, `BACKTEST_REF` | Fase 6 |
 | `src/lib/journal.ts` | hitung R-multiple, slippage, ringkasan performa | Fase 7 |
 | `src/lib/variants.ts` | registry varian aturan (parameter deklaratif entry/exit/alokasi); satu-satunya sumber untuk backtest, forward test, dan aplikasi | Fase 1 |
-| `src/lib/stats.ts` | bootstrap CI, trimmed mean, uji berpasangan (dasar di 6B; walk-forward di Fase 8) | Fase 6B / 8 |
-| `src/lib/lab.ts` | scorecard ketahanan, perbandingan varian, pemantau perubahan pola | Fase 6B |
+| `src/lib/stats.ts` | *(belum dibuat)* helper walk-forward; bootstrap dan metrik tanpa outlier sudah ada di `lab.ts` | Fase 8 |
+| `src/lib/lab.ts` | metrik run backtest (identik dengan laporan), bootstrap CI, scorecard ketahanan, validasi impor | Fase 6B |
 
 ### 2.3 Halaman dan API
 
@@ -150,7 +147,7 @@ Semua migrasi berurutan, idempoten (`if not exists`), dan memberi `grant` sesuai
 | `/api/pipeline` | *(ditunda ke Fase 6)* langkah pasca-unggah berpotongan (snapshot sinyal, evaluasi hasil) | 6 |
 | `/api/portfolio` | GET (daftar, filter `status`/`ticker`), POST (tambah), PATCH (ubah SL / tutup posisi), DELETE; admin saja | 2 |
 | `/lab` | perbandingan backtest dan forward test antar varian, pemantau perubahan pola | 6B |
-| `/admin/backtests` + `/api/backtests` | impor hasil backtest (JSON) dari komputer lokal (admin saja) | 6B |
+| `/api/backtests` | GET/POST/DELETE hasil backtest yang diimpor (admin); impor dilakukan di halaman `/lab` | 6B |
 
 ---
 
@@ -242,49 +239,43 @@ Batasan yang diketahui: (a) hari tanpa bar untuk satu saham (suspensi) dianggap 
 
 Selesai bila: setelah satu kali Proses Malam, sinyal hari itu tercatat; sinyal lama otomatis terevaluasi ketika datanya cukup. *Menunggu: migrasi 006, deploy, Proses Malam.*
 
-### FASE 6B — Lab Strategi: banding backtest, forward test, dan pemantau perubahan pola (L, boleh dibelah)
-Tujuan: melihat dalam satu halaman aturan mana yang paling tahan uji, dan tahu lebih dini bila pola pasar berubah (kasus 2026 yang hanya +0,84% dibanding +38% di 2025). Backtest tetap dijalankan lokal (data CSV besar); hasilnya diimpor ke aplikasi. Forward test berjalan otomatis dari Proses Malam.
+### FASE 6B — Lab Strategi: banding backtest, forward test, dan pemantau perubahan pola (L, dibelah: 6B-A selesai, 6B-B menunggu)
+Tujuan: melihat dalam satu halaman aturan mana yang paling tahan uji, dan tahu lebih dini bila pola pasar berubah (kasus 2026 yang hanya +0,84% dibanding +38% di 2025). Backtest tetap dijalankan lokal; hasilnya diimpor. Forward test berjalan otomatis dari Proses Malam.
 
-- [ ] **6B.1** Migrasi `009_strategy_lab.sql` dan seed `strategy_variants`: champion SL-7; SL-0 sampai SL-6 sebagai `ARCHIVE`; **maksimal 4 challenger** (daftar di bawah). Pembatasan jumlah ini disengaja agar peluang menemukan "pemenang kebetulan" tetap kecil.
-- [ ] **6B.2** Refaktor `scripts/backtest-sop.ts`: baca varian dari `variants.ts` (`--variant <id>`), tambah `--all` (semua varian pada data yang sama) dan `--json` (satu `backtest-run.json` per varian + `index.json`). Hasil varian SL-7 harus sama dengan angka acuan (golden test).
-- [ ] **6B.3** Format `backtest-run.json`: `meta` (rentang data, jumlah file/ticker, hash kode, parameter varian), `summary`, `yearly`, `quarterly`, `exit_breakdown`, `equity` (harian), `trades` (daftar transaksi).
-- [ ] **6B.4** Impor: halaman `/admin/backtests` (unggah satu atau banyak JSON) → `/api/backtests` (admin) → `backtest_runs`. Idempoten menurut `variant_id + data_to + code_hash`. Alternatif lewat skrip `scripts/push-backtests.ts`.
-- [ ] **6B.5** `src/lib/stats.ts` (dasar) dan `src/lib/lab.ts`: metrik tambahan per varian: expectancy dan profit factor **tanpa 3 dan 5 transaksi terbaik**, rentang kepercayaan bootstrap (seed tetap agar hasil bisa diulang), jumlah kuartal positif dari seluruh kuartal, rasio CAGR/drawdown, dan **scorecard ketahanan** (lulus/gagal per kriteria, lihat di bawah).
-- [ ] **6B.6** `/lab` tab **Backtest**: tabel perbandingan semua varian (bisa diurutkan), kartu scorecard, kurva ekuitas bertumpuk (pilih varian), heatmap varian × kuartal, ukuran sampel, dan penanda "selisih belum signifikan" bila rentang kepercayaan dua varian saling tumpang-tindih.
-- [ ] **6B.7** `/lab` tab **Forward**: per varian dari `signal_outcomes`: jumlah sinyal, win rate, expectancy, profit factor, hasil tanpa outlier, dan perbandingan dengan rentang backtest variannya; selisih berpasangan terhadap champion pada sinyal yang sama.
-- [ ] **6B.8** `/lab` tab **Pola** (pemantau perubahan pola), semua ambang dapat diatur di `config.ts`:
-  - expectancy dan profit factor bergulir (20 dan 40 sinyal terakhir) dibanding rentang kepercayaan backtest;
-  - kepadatan sinyal (jumlah Top Pick per hari), breadth pasar, sebaran skor kandidat, dan porsi alasan exit (SL vs flip bearish vs time-stop);
-  - status **HIJAU / KUNING / MERAH** disertai tindakan yang disarankan sebagai panduan (mis. tetap / kurangi ukuran posisi / tahan entry baru sampai pulih). Usulan awal: KUNING bila expectancy bergulir 40 sinyal di bawah batas bawah rentang backtest; MERAH bila expectancy < 0 dan profit factor < 1 pada 40 sinyal, atau drawdown live melewati 1,5× drawdown backtest.
-- [ ] **6B.9** (opsional) Replay portofolio: jalankan mesin portofolio 25 slot dari backtest pada pool sinyal dan harga periode forward untuk tiap varian, agar kurva ekuitas forward bisa dibandingkan langsung dengan backtest (slot terbatas, alokasi bearish 50%).
-- [ ] **6B.10** Champion/challenger: tombol "promosikan" (admin) hanya aktif bila syarat promosi terpenuhi; setiap promosi atau penolakan dicatat di `docs/EXPERIMENTS.md` dan `docs/CORE.md`.
-- [ ] **6B.11** Tes: hasil varian SL-7 pada data sintetis (golden), bootstrap deterministik, scorecard pada dua varian contoh.
+**6B-A (selesai 15 Des 2026)**
+- [x] **6B.1** `009_backtest_runs.sql`; registry varian diperluas dengan parameter `entry.minPrice` dan **3 challenger**: `c1_minprice100`, `c2_flatalloc`, `c3_wideage` (C4 breadth ditunda). Tes menjaga: maks 4 challenger, aturan keluar identik champion, tiap challenger berbeda dari champion.
+- [x] **6B.2** `backtest-sop.ts` menerima `--variant <id>` (golden 8 mode tetap identik). `npm run lab -- <csv>` (`scripts/run-lab.ts`) menjalankan semua varian pada data yang sama dan mengekspor `backtest-run.json` per varian (`scripts/lab-export.ts`, termasuk sidik jari konfigurasi).
+- [x] **6B.3** Format `backtest-run.json`: `variantId, label, dataFrom, dataTo, codeHash, capital, params, trades[], equity[[tanggal, ekuitas]]`; divalidasi `validateRun` (batas ukuran dan tipe).
+- [x] **6B.4** Impor di halaman `/lab` → `/api/backtests` → `backtest_runs` (idempoten menurut `variant_id + data_to + code_hash`; hapus per hasil).
+- [x] **6B.5** `src/lib/lab.ts`: metrik **identik dengan laporan backtest** (terbukti pada data sintetis: CAGR, drawdown, win rate, PF, rata-rata menang/kalah, expectancy), tanpa 3/5 terbaik, bootstrap CI 95% (seed tetap), return per kuartal, scorecard 5 kriteria.
+- [x] **6B.6** `/lab` tab **Backtest**: tabel perbandingan (klik baris untuk scorecard), penanda "≈ champion" bila CI tumpang-tindih, kurva pertumbuhan modal bertumpuk, peta return per kuartal.
+- [x] **6B.7** `/lab` tab **Forward (per varian)**: `/api/forward` kini mengevaluasi champion + challenger; ringkasan per varian dan **selisih berpasangan vs champion** (`pairedDiff`, diuji).
+- [x] **6B.11** Tes: `tests/lab.test.ts` (statistik, bootstrap, scorecard, validasi, paritas dengan laporan), `forward.test.ts` (pairedDiff), `sop.test.ts` (challenger).
+
+**6B-B (menunggu)**
+- [ ] **6B.8** Tab **Pola** (pemantau perubahan pola): expectancy dan PF bergulir (20/40 sinyal) vs rentang backtest, kepadatan sinyal, breadth, porsi alasan exit; status HIJAU/KUNING/MERAH dengan tindakan yang disarankan (ambang di `config.ts`).
+- [ ] **6B.9** (opsional) Replay portofolio 25 slot pada sinyal forward, supaya efek C2 dan kurva ekuitas forward bisa dibandingkan dengan backtest.
+- [ ] **6B.10** Aturan promosi dan pencatatan: `docs/EXPERIMENTS.md` sudah dibuat (hitungan eksperimen); promosi = ubah peran di `variants.ts` + `docs/CORE.md`.
+- [ ] Uji dataran (varian tetangga) otomatis di scorecard.
 
 **Scorecard ketahanan** (menggantikan "pilih yang return atau win rate-nya tertinggi")
 Return dan win rate saja menyesatkan: SL-7 menang dengan win rate 37% tetapi profit factor 1,81, dan return mudah ditarik oleh satu transaksi besar. Setiap varian diperiksa pada:
 1. Jumlah transaksi ≥ 300.
-2. Expectancy dan profit factor **setelah 3 transaksi terbaik dikeluarkan** masih positif (PF > 1,2).
+2. Tanpa 3 transaksi terbaik: expectancy > 0 dan PF > 1,2.
 3. Positif pada **sedikitnya separuh dari kuartal** yang ada.
-4. Drawdown portofolio ≤ 10% dan rasio CAGR/drawdown dilaporkan.
-5. **Uji dataran (plateau):** varian tetangga (skor ambang ±4, breakeven ±2%, konfirmasi flip 1/2/3 hari) hasilnya mirip. Satu puncak yang tajam di antara tetangga yang buruk adalah tanda kebetulan.
-6. Rentang kepercayaan expectancy tidak melewati nol.
-Hasilnya ditampilkan sebagai daftar lulus/gagal, bukan satu angka gabungan, supaya alasan sebuah varian unggul bisa dibaca.
+4. Max drawdown ≤ 10%.
+5. Rentang kepercayaan 95% expectancy tidak melewati nol.
+6. *(belum otomatis)* **Uji dataran:** varian tetangga (ambang skor ±4, breakeven ±2%, konfirmasi flip 1/2/3 hari) hasilnya mirip.
+Hasilnya ditampilkan sebagai daftar lulus/gagal, bukan satu angka gabungan.
 
-**Calon challenger awal** (kecil, masuk akal secara logika perdagangan, bukan hasil mencari angka terbaik)
-| ID | Perubahan dari SL-7 | Yang diuji |
-|---|---|---|
-| `c1_nogocap` | tambah filter harga minimum dan abaikan saham yang harganya hampir tidak bergerak | apakah median −0,40% (sinyal tak bergerak) menurunkan kualitas |
-| `c2_flatalloc` | alokasi 100% juga saat IHSG bearish | apakah pemangkasan 50% berguna (Top Pick tampak sama bagusnya di dua rezim) |
-| `c3_wideage` | usia tren 3–60 bar | seberapa sensitif hasil terhadap batas usia |
-| `c4_breadth` | tahan entry baru bila persentase saham bullish di bawah ambang | apakah filter kondisi pasar membantu melewati periode seperti 2026 |
+**Challenger awal** (hanya satu hal berbeda dari SL-7): C1 harga minimal Rp 100 · C2 alokasi 100% saat IHSG bearish · C3 usia tren 3–60 bar · *(C4 breadth ditunda)*.
 
 **Syarat promosi challenger → champion**
-- ≥ 60 sinyal forward berpasangan (±2–3 bulan bursa) **dan** lolos scorecard backtest;
-- selisih expectancy berpasangan terhadap champion positif dan rentang kepercayaannya tidak lebih buruk dari champion;
-- drawdown forward tidak lebih buruk;
-- dicatat di `docs/EXPERIMENTS.md`.
+- Lolos scorecard backtest dan uji dataran;
+- ≥ 60 sinyal forward berpasangan (±2–3 bulan bursa), selisih expectancy berpasangan positif dan tidak lebih buruk dari champion, drawdown forward tidak lebih buruk;
+- dicatat di `docs/EXPERIMENTS.md` dan `docs/CORE.md`.
 
-Selesai bila: dua varian (champion dan satu challenger) hasil backtest-nya bisa diimpor dan dibandingkan di `/lab`; forward test per varian terisi dari Proses Malam; tab Pola menampilkan status.
+Selesai bila: dua varian (champion dan satu challenger) hasil backtest-nya bisa diimpor dan dibandingkan di `/lab`; forward test per varian terisi dari Proses Malam; tab Pola menampilkan status. *6B-A terpenuhi di kode; menunggu migrasi 009, `npm run lab` di data riil, dan impor.*
 
 ### FASE 7 — Pelacak transaksi nyata (M)
 - [ ] **7.1** `007_trade_journal.sql` (kolom tambahan, view `trade_stats`).
@@ -396,8 +387,8 @@ Perbarui bagian ini di akhir setiap sesi.
 | 3 | **selesai dan terverifikasi** (typecheck, tes, build, dan CI hijau di mesin pengguna; 3.3 ESLint ditunda) | 12 Des 2026 | `npm test`: 8 file tes lulus (11 dtk). Uji mutasi: mengubah penalti EMA50 0,88→0,89 membuat `scoring.test.ts` gagal. |
 | 4 | **selesai dan terverifikasi pengguna (termasuk 4b)** (verify, build, unggah, anomali, `/admin/health`, ekspor 484 rb baris; 4.2 `/api/pipeline` dialihkan ke Fase 5/6) | 13 Des 2026 | Masukan pengguna dikerjakan di 4b (modal rincian, guard fraksi harga, ekspor berentang). |
 | 5 | **selesai; 005 dan 012 sudah dijalankan; view 67× lebih cepat (8.381 → 125 ms); konfirmasi grafik saham dan hilangnya timeout masih ditunggu** | 14 Des 2026 | `npm test`: 10 file tes lulus (+ `scores`). |
-| 6 | **selesai di kode; menunggu migrasi 006 dan Proses Malam pertama** | 14 Des 2026 | `npm test`: 12 file tes lulus; paritas simulator = backtest pada 654 transaksi. |
-| 6B | belum | | |
+| 6 | **selesai di kode; 006 dijalankan oleh pengguna?** (menunggu konfirmasi) | 14 Des 2026 | `npm test`: 12 file tes lulus; paritas simulator = backtest pada 654 transaksi. |
+| 6B | **6B-A selesai di kode** (Lab backtest + forward per varian); 6B-B (tab Pola, replay) menunggu | 15 Des 2026 | `npm test`: 13 file tes lulus; statistik lab identik dengan laporan backtest. |
 | 7 | belum | | |
 | 8 | belum | | |
 | 9 | belum | | |
@@ -424,6 +415,9 @@ Belum: pengguna menjalankan 003 + diagnostik dan mengirim hasil blok C dan D; si
 **Pengukuran 5b.** Sebelum: 8.381 ms (WindowAgg + Incremental Sort atas 146.146 baris, 8.029 ms di window). Sesudah: 125 ms (1.115 × index scan backward + Memoize). Rencana baru juga memakai `idx_st_signal` (indeks parsial dari 012). Jumlah baris keluaran sama (1.068). Fakta ini memastikan 012 lolos pembuktian kesetaraan (bila tidak, skrip batal dan view lama tetap aktif, sehingga rencana lama yang terlihat).
 
 **Fase 6 (14 Des 2026).** Selesai: 006, `forward.ts`, `forward-stats.ts`, `/api/forward`, `/forward`, langkah forward di `UploadClient`, `check-schema`/`check-security` mencakup `signal_outcomes`, `tests/forward.test.ts`. Temuan: skenario TP parsial menunjukkan SL breakeven (+8%) mendominasi SL ketat Low-3-hari bila keduanya berlaku di hari yang sama; artefak floating-point breakeven (beli 1000 → SL 1000) ikut tereproduksi di simulator (sengaja, lihat CORE bagian 7). Untuk Fase 6B: `simulateTrade(sig, prior, bars, params)` sudah menerima parameter varian, jadi challenger cukup didaftarkan di `variants.ts` dan dievaluasi dengan loop yang sama; `signal_outcomes` sudah berkunci `variant_id`. Mode chandelier tidak didukung di forward (tidak ada ATR tersimpan).
+
+**Perbaikan grafik saham (15 Des 2026).** Laporan pengguna: grafik tidak muncul saat halaman pertama dibuka, muncul setelah klik tab. Penyebab paling mungkin: efek `createChart` bergantung pada `useRef` kontainer yang baru dirender setelah `loading` selesai; bila efek sempat berjalan sebelum kontainer terpasang dan dependensinya tidak berubah lagi, grafik tidak pernah dibuat (klik tab mengubah dependensi sehingga dibuat ulang). Perbaikan: kontainer disimpan sebagai STATE (callback ref) dan masuk dependensi efek; rentang tampilan diterapkan lagi setelah tata letak (requestAnimationFrame). Pola yang sama dipakai di grafik `/lab`. Belum direproduksi di browser; menunggu konfirmasi pengguna.
+**Fase 6B-A (15 Des 2026).** Lihat 6B-A di atas. Catatan teknis: parameter baru `entry.minPrice` (0 = nonaktif, sehingga golden tetap identik); `isTopPick` menerima `close`; forward kini mengevaluasi 4 varian aktif sekaligus (bar dimuat sekali). Per-transaksi C2 identik dengan champion (hanya ukuran posisi berbeda); efeknya baru terlihat di backtest portofolio atau replay 6B.9. Mode chandelier tidak didukung di forward.
 
 Terverifikasi (Fase 0): rerun backtest SL-7 pada CSV riil menghasilkan angka identik dengan acuan (Rp 1.392.933.294 / 420 transaksi), sehingga kode dan data saat ini konsisten dengan laporan lama. Belum: 0.6 tag `baseline-v0` (tindakan pengguna).
 File disentuh: lihat `PATCH-fase0.md` bagian B. Catatan untuk Fase 1: migrasi 003 hilang (butuh skema Supabase aktual dari pengguna: hasil `\d portfolio_positions` / Table Editor), `portfolio-advisor.ts` perlu diperiksa terhadap aturan SL-7, `backtest-sop.ts` adalah satu-satunya tempat aturan exit SL-7 saat ini.

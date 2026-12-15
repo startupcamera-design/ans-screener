@@ -19,10 +19,29 @@ import { CHAMPION, VARIANTS, getVariant, variantByMode } from "../src/lib/varian
 assert.equal(VARIANTS.filter((v) => v.role === "CHAMPION").length, 1);
 assert.equal(CHAMPION.params.exit.mode, "two_day_flip");
 assert.equal(new Set(VARIANTS.map((v) => v.id)).size, VARIANTS.length);
-assert.equal(new Set(VARIANTS.map((v) => v.params.exit.mode)).size, VARIANTS.length);
+// Mode SL boleh sama (challenger berbagi aturan keluar champion), tetapi mode ARCHIVE + champion harus unik dan champion paling awal
+assert.equal(new Set(VARIANTS.filter((v) => v.role !== "CHALLENGER").map((v) => v.params.exit.mode)).size, VARIANTS.filter((v) => v.role !== "CHALLENGER").length);
+assert.equal(variantByMode("two_day_flip"), CHAMPION);
+assert.ok(VARIANTS.filter((v) => v.role === "CHALLENGER").length <= 4); // batas jumlah challenger (multiple testing)
+// Setiap challenger hanya berbeda dari champion pada satu kelompok parameter yang disengaja
+for (const v of VARIANTS.filter((x) => x.role === "CHALLENGER")) {
+  assert.deepEqual(v.params.exit, CHAMPION.params.exit, v.id);
+  const diffEntry = Object.keys(v.params.entry).filter((k) => (v.params.entry as any)[k] !== (CHAMPION.params.entry as any)[k]);
+  const diffAlloc = Object.keys(v.params.alloc).filter((k) => (v.params.alloc as any)[k] !== (CHAMPION.params.alloc as any)[k]);
+  assert.ok(diffEntry.length + diffAlloc.length >= 1, v.id + " identik dengan champion");
+}
 assert.equal(getVariant("sl7_two_day_flip"), CHAMPION);
 assert.equal(variantByMode("eod_hybrid")?.id, "sl3_eod_hybrid");
 assert.equal(variantByMode("tidak-ada"), undefined);
+// filter harga minimal (C1)
+const c1 = getVariant("c1_minprice100")!.params;
+assert.equal(isTopPick({ ...{ volume: 1e6, eligible: true, trend: 1, hasMetrics: true, stLine: 95, score: 90, slRiskPct: -5, barsInTrend: 12 } as TopPickInput, close: 99 }, c1), false);
+assert.equal(isTopPick({ ...{ volume: 1e6, eligible: true, trend: 1, hasMetrics: true, stLine: 95, score: 90, slRiskPct: -5, barsInTrend: 12 } as TopPickInput, close: 100 }, c1), true);
+assert.equal(isTopPick({ ...{ volume: 1e6, eligible: true, trend: 1, hasMetrics: true, stLine: 95, score: 90, slRiskPct: -5, barsInTrend: 12 } as TopPickInput, close: 3 }), true); // champion tanpa batas harga
+assert.equal(getVariant("c2_flatalloc")!.params.alloc.bearishFactor, 1);
+assert.equal(allocationRp(40_000_000, false, getVariant("c2_flatalloc")!.params), 40_000_000);
+assert.equal(isTopPick({ ...{ volume: 1e6, eligible: true, trend: 1, hasMetrics: true, stLine: 95, score: 90, slRiskPct: -5, barsInTrend: 3 } as TopPickInput }, getVariant("c3_wideage")!.params), true);
+assert.equal(isTopPick({ ...{ volume: 1e6, eligible: true, trend: 1, hasMetrics: true, stLine: 95, score: 90, slRiskPct: -5, barsInTrend: 3 } as TopPickInput }), false);
 console.log("variants OK");
 
 /* ---- 2) SOP_BENCHMARK_CONFIG tidak berubah dibanding versi sebelum dipusatkan (dipakai UI) */

@@ -21,7 +21,7 @@ import {
   stDistance,
   tightSlAfterPartial,
 } from "../src/lib/sop";
-import { VARIANTS, variantByMode } from "../src/lib/variants";
+import { VARIANTS, getVariant, variantByMode } from "../src/lib/variants";
 import { computeMetrics, type Metrics, type VBar } from "../src/lib/metrics";
 import { percentileMap, scoreMetrics } from "../src/lib/scoring";
 import { INDEX_TICKER, MIN_AVG_VALUE, ST_MULT, ST_PERIOD } from "../src/lib/config";
@@ -34,7 +34,8 @@ const { values: opt, positionals } = parseArgs({
     capital: { type: "string", default: "1000000000" }, // Rp 1 Miliar
     alloc: { type: "string", default: "40000000" }, // Default Skenario A: Rp 40 Juta per saham
     "max-pos": { type: "string", default: "25" }, // Default Skenario A: Maks 25 posisi aktif
-    "sl-mode": { type: "string", default: "two_day_flip" }, // SOP final = SL-7 (lihat docs/CORE.md)
+    "sl-mode": { type: "string", default: "two_day_flip" },
+    variant: { type: "string" }, // SOP final = SL-7 (lihat docs/CORE.md)
     "min-value": { type: "string", default: String(MIN_AVG_VALUE) },
     "fee-buy": { type: "string", default: "0.0015" }, // 0.15%
     "fee-sell": { type: "string", default: "0.0025" }, // 0.25%
@@ -54,9 +55,9 @@ const INITIAL_CAPITAL = Number(opt.capital);
 const BASE_ALLOC = Number(opt.alloc);
 const MAX_POSITIONS = Math.max(1, Math.floor(Number(opt["max-pos"])));
 const SL_MODE = String(opt["sl-mode"]);
-const VARIANT = variantByMode(SL_MODE);
+const VARIANT = opt.variant ? getVariant(String(opt.variant)) : variantByMode(SL_MODE);
 if (!VARIANT) {
-  console.error(`--sl-mode tidak dikenal: ${SL_MODE}. Pilihan: ${VARIANTS.map((v) => v.params.exit.mode).join(", ")}`);
+  console.error(`--variant/--sl-mode tidak dikenal: ${opt.variant ?? SL_MODE}. Pilihan --variant: ${VARIANTS.map((v) => v.id).join(", ")}`);
   process.exit(1);
 }
 const P = VARIANT.params; // seluruh aturan entry/exit/alokasi berasal dari src/lib/variants.ts + src/lib/sop.ts
@@ -445,6 +446,7 @@ for (const today of simDates) {
         score: bar.score,
         slRiskPct: bar.slRiskPct,
         barsInTrend: bar.metrics ? bar.metrics.barsInTrend : null,
+        close: bar.close,
       },
       P
     );
@@ -552,7 +554,7 @@ const report: string[] = [
   `- **Periode Uji:** ${simDates[0]} s/d ${simDates[simDates.length - 1]} (${simDates.length} hari bursa)`,
   `- **Modal Awal:** ${fmtRp(INITIAL_CAPITAL)}`,
   `- **Alokasi per Saham:** ${fmtRp(BASE_ALLOC)} (IHSG Bullish) / ${fmtRp(BASE_ALLOC * P.alloc.bearishFactor)} (IHSG Bearish) · Maks posisi aktif: ${MAX_POSITIONS}`,
-  `- **Aturan Entry:** Skor ≥ ${P.entry.minScore}, Risiko SL ≤ -${P.entry.maxStDistPct.toFixed(1).replace(".", ",")}%, Usia Tren ${P.entry.ageMin}–${P.entry.ageMax} bar, Limit Beli Maks +${String(P.entry.maxGapUpPct).replace(".", ",")}% (Anti-FOMO)`,
+  `- **Aturan Entry:** Skor ≥ ${P.entry.minScore}, Risiko SL ≤ -${P.entry.maxStDistPct.toFixed(1).replace(".", ",")}%, Usia Tren ${P.entry.ageMin}–${P.entry.ageMax} bar, Limit Beli Maks +${String(P.entry.maxGapUpPct).replace(".", ",")}% (Anti-FOMO)${P.entry.minPrice > 0 ? `, Harga ≥ Rp ${P.entry.minPrice}` : ""}`,
   `- **Aturan Exit & TP:** Auto-SL Intraday (${SL_MODE}), Trailing SL, TP Parsial 50% (+${P.exit.tpDailyPct}% harian / +${P.exit.tpTotalPct}% total), Time-Stop ${P.exit.timeStopBars} bar (< +${P.exit.timeStopMinPct}%)`,
   `- **Biaya Transaksi:** Beli ${(FEE_BUY * 100).toFixed(2)}% + Jual ${(FEE_SELL * 100).toFixed(2)}%`,
   "",

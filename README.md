@@ -9,7 +9,7 @@ grafik candlestick, banner kondisi IHSG, pantauan nilai wajar, manajer portofoli
 ## Setup
 
 1. **Supabase**: buat project → SQL Editor → jalankan **berurutan** file di `supabase/migrations/`:
-   `001_init.sql`, `002_metrics.sql`, `003_portfolio_and_flags.sql`, `004_watchlist.sql`, `005_daily_scores.sql`, `006_signal_outcomes.sql`, `008_data_quality.sql`, `012_screener_latest_fast.sql`, lalu `010_lock_portfolio.sql`
+   `001_init.sql`, `002_metrics.sql`, `003_portfolio_and_flags.sql`, `004_watchlist.sql`, `005_daily_scores.sql`, `006_signal_outcomes.sql`, `008_data_quality.sql`, `009_backtest_runs.sql`, `012_screener_latest_fast.sql`, lalu `010_lock_portfolio.sql`
    (**setelah** kode Fase 2 ter-deploy) dan, opsional tetapi disarankan, `011_rls_market_tables.sql`.
    Cek hasilnya dengan `npm run check:schema` dan `supabase/diagnostics/check_schema.sql`.
 2. **Akun admin**: Authentication → Users → *Add user* (centang *Auto Confirm User*).
@@ -42,6 +42,7 @@ grafik candlestick, banner kondisi IHSG, pantauan nilai wajar, manajer portofoli
 | `/watchlist` | Pantauan nilai wajar: lima level harga per saham (sangat under … sangat over) dan posisi harga saat ini. Ubah data butuh login admin. |
 | `/portfolio` | Portofolio & aksi besok (**wajib login admin**): posisi terbuka, saran aksi, pengaturan modal dan risiko (disimpan di browser). |
 | `/admin/upload` | Unggah CSV (admin): pemeriksaan kualitas data sebelum menyimpan, hitung ulang Supertrend, lalu **ringkasan malam** (Top Pick, posisi dekat SL, temuan data). |
+| `/lab` | Lab strategi (admin): impor hasil backtest per varian, tabel perbandingan dengan scorecard ketahanan (tanpa 3 transaksi terbaik, konsistensi kuartal, rentang kepercayaan), kurva pertumbuhan modal, peta return per kuartal, dan hasil forward per varian dengan selisih berpasangan vs champion. |
 | `/forward` | Forward test (admin): hasil nyata ke depan dari Top Pick harian dibanding backtest (win rate, expectancy, profit factor, tanpa 3 terbaik, penilaian sesuai/di bawah acuan), daftar sinyal beserta statusnya. |
 | `/admin/health` | Kesehatan data (admin): tanggal terakhir, jumlah ticker per tanggal, ticker data lama, temuan kualitas yang belum selesai, dan ekspor cadangan harga (CSV, seluruhnya atau per rentang tanggal, termasuk "sejak cadangan terakhir"). |
 
@@ -72,6 +73,11 @@ npm run backtest -- ./folder-csv-anda            # memakai tsx; alternatif tanpa
 npm run backtest:sop -- ./folder-csv-anda        # alternatif: npm run backtest:sop:node -- ./folder-csv-anda
 # opsi: --sl-mode two_day_flip|eod_hybrid|baseline|... --capital 1000000000 --alloc 40000000 --max-pos 25 --out folder-hasil --dump
 
+# Lab: semua varian pada data yang sama + ekspor untuk halaman /lab
+npm run lab -- ./folder-csv-anda                 # semua varian di src/lib/variants.ts (SL-0..SL-7 + challenger C1-C3)
+npm run lab -- ./folder-csv-anda --variants sl7_two_day_flip,c1_minprice100 --out lab-out
+# lalu unggah lab-out/<varian>/backtest-run.json lewat halaman /lab
+
 # Simulasi portofolio lain (portfolio-sim)
 npm run sop -- ./folder-csv-anda
 ```
@@ -101,7 +107,7 @@ supabase/diagnostics/          check_schema.sql (hanya membaca): kolom wajib, RL
 scripts/                       backtest.ts, backtest-sop.ts, portfolio-sim.ts, compare-sl.mjs, check-schema.ts, check-security.ts
 src/lib/                       logika murni (supertrend, csv, candles, metrics, scoring, valuation, portfolio-advisor, config, sop, variants ...)
                                sop.ts + variants.ts = satu-satunya sumber aturan entry/exit/alokasi SOP
-src/app/api/                   upload, recompute, scores, forward, watchlist, portfolio, quality (semuanya hanya admin)
+src/app/api/                   upload, recompute, scores, forward, backtests, watchlist, portfolio, quality (semuanya hanya admin)
 src/components/                Screener, MarketBanner, StockChart, ScoreBreakdown, UploadClient, Watchlist, PortfolioManager, ...
 tests/                         `npm test`; tests/golden/ = fixture golden
 docs/                          CORE.md, backtest-archive/

@@ -17,7 +17,8 @@
     "check:schema": "tsx scripts/check-schema.ts",
     "check:security": "tsx scripts/check-security.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tools.json",
-    "verify": "npm run typecheck && npm test"
+    "verify": "npm run typecheck && npm test",
+    "lab": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --experimental-strip-types --import ./tests/register.mjs scripts/run-lab.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.4",

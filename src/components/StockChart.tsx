@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ColorType, CrosshairMode, LineStyle, createChart } from "lightweight-charts";
 import type { SeriesMarker, Time } from "lightweight-charts";
-import { fetchAll, supabaseBrowser } from "@/lib/supabase-browser";
+import { fetchAll, supabaseBrowser, withRetry } from "@/lib/supabase-browser";
 import { useAdmin } from "@/lib/use-admin";
 import { toPositionRow } from "@/lib/portfolio-api";
 import { INDEX_TICKER, MIN_AVG_VALUE, ST_MULT, ST_PERIOD } from "@/lib/config";
@@ -44,6 +44,7 @@ export default function StockChart({ ticker }: { ticker: string }) {
   const admin = useAdmin();
   const [stale, setStale] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
 
@@ -54,7 +55,11 @@ export default function StockChart({ ticker }: { ticker: string }) {
   const [showVal, setShowVal] = useState(true);
 const [levels, setLevels] = useState<Levels | null>(null);
   const [legend, setLegend] = useState<Legend | null>(null);
-  const box = useRef<HTMLDivElement>(null);
+  // Kontainer grafik disimpan sebagai STATE (callback ref), bukan useRef: kontainer baru dirender setelah data selesai
+  // dimuat, dan efek pembuat grafik harus berjalan ulang tepat saat kontainer itu ada. Dengan useRef, bila efek sempat
+  // berjalan sebelum kontainer terpasang dan dependensinya tidak berubah lagi, grafik tidak pernah dibuat
+  // (baru muncul setelah klik tab karena dependensi berubah).
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
   const isIndex = ticker === INDEX_TICKER;
 
   useEffect(() => {
@@ -86,21 +91,27 @@ const [levels, setLevels] = useState<Levels | null>(null);
   }, [admin.email, admin.call, ticker, isIndex]);
 
   useEffect(() => {
+    let alive = true;
     (async () => {
-      try {
-        const db = supabaseBrowser();
-        const [p, r] = await Promise.all([
-          db
-            .from("prices")
-            .select("date,open,high,low,close,volume")
-            .eq("ticker", ticker)
-            .order("date", { ascending: false })
-            .limit(700),
-          db.from("screener_latest").select("*").eq("ticker", ticker).maybeSingle(),
-        ]);
-        if (p.error) throw new Error(p.error.message);
-        if (r.error) throw new Error(r.error.message);
+      const db = supabaseBrowser();
+      let rowDate: string | null = null;
 
+      // Tahap 1: harga (untuk grafik) dan ringkasan sinyal. Grafik tampil begitu harga ada;
+      // gangguan pada ringkasan (mis. timeout) tidak lagi menggagalkan seluruh halaman.
+      try {
+        const [p, r] = await Promise.all([
+          withRetry(() =>
+            db
+              .from("prices")
+              .select("date,open,high,low,close,volume")
+              .eq("ticker", ticker)
+              .order("date", { ascending: false })
+              .limit(700)
+          ),
+          withRetry(() => db.from("screener_latest").select("*").eq("ticker", ticker).maybeSingle()),
+        ]);
+        if (!alive) return;
+        if (p.error) throw new Error(p.error.message);
         setDaily(
           (p.data ?? []).reverse().map((d: any) => ({
             date: d.date,
@@ -111,25 +122,34 @@ const [levels, setLevels] = useState<Levels | null>(null);
             volume: +d.volume,
           }))
         );
-        setRow(r.data);
+        if (r.error) {
+          setNotice(`Skor dan ringkasan sinyal belum bisa dimuat (${r.error.message}). Grafik tetap ditampilkan; muat ulang halaman untuk mencoba lagi.`);
+        } else {
+          setRow(r.data);
+          rowDate = r.data ? (r.data.date as string) : null;
+        }
+      } catch (e: any) {
+        if (alive) setErr(e.message ?? String(e));
+      } finally {
+        if (alive) setLoading(false);
+      }
+      if (!alive) return;
 
-        // Konteks pasar: rezim IHSG (1 baris) + peringkat kekuatan relatif dari skor tersimpan (1-2 baris).
-        // Sebelum Proses Malam pertama setelah migrasi 005, dipakai cara lama (menarik seluruh screener_latest).
-        let latest = "";
-        let rsVal: number | null = null;
-        const idxRes = await db.from("screener_latest").select("trend").eq("ticker", INDEX_TICKER).maybeSingle();
+      // Tahap 2 (tidak memblokir grafik): rezim IHSG + peringkat kekuatan relatif dari skor tersimpan (1-2 baris).
+      // Sebelum Proses Malam pertama setelah migrasi 005, dipakai cara lama (menarik seluruh screener_latest).
+      try {
+        const [idxRes, lastScore] = await Promise.all([
+          withRetry(() => db.from("screener_latest").select("trend").eq("ticker", INDEX_TICKER).maybeSingle()),
+          db.from("daily_scores").select("date").eq("score_version", SCORE_VERSION).order("date", { ascending: false }).limit(1).maybeSingle(),
+        ]);
+        if (!alive) return;
         if (idxRes.data && idxRes.data.trend !== null && idxRes.data.trend !== undefined) {
           setIhsgBullish(Number(idxRes.data.trend) === 1);
         }
-        const lastScore = await db
-          .from("daily_scores")
-          .select("date")
-          .eq("score_version", SCORE_VERSION)
-          .order("date", { ascending: false })
-          .limit(1)
-          .maybeSingle();
+        let latest = "";
+        let rsVal: number | null = null;
         if (!lastScore.error && lastScore.data) {
-          latest = lastScore.data.date;
+          latest = lastScore.data.date as string;
           const mine = await db
             .from("daily_scores")
             .select("rs")
@@ -150,14 +170,16 @@ const [levels, setLevels] = useState<Levels | null>(null);
           );
           rsVal = pm.get(ticker) ?? null;
         }
+        if (!alive) return;
         setRs(rsVal);
-        setStale(!!r.data && r.data.date < latest);
-      } catch (e: any) {
-        setErr(e.message ?? String(e));
-      } finally {
-        setLoading(false);
+        setStale(rowDate !== null && rowDate < latest);
+      } catch {
+        /* konteks pasar hanya pelengkap; abaikan */
       }
     })();
+    return () => {
+      alive = false;
+    };
   }, [ticker, isIndex]);
 useEffect(() => {
   let off = false;
@@ -230,9 +252,9 @@ useEffect(() => {
   }, [openPos, daily]);
 
   useEffect(() => {
-    if (!box.current || bars.length === 0) return;
+    if (!box || bars.length === 0) return;
 
-    const chart = createChart(box.current, {
+    const chart = createChart(box, {
       autoSize: true,
       layout: { background: { type: ColorType.Solid, color: "#ffffff" }, textColor: "#475569" },
       grid: { vertLines: { color: "#f1f5f9" }, horzLines: { color: "#f1f5f9" } },
@@ -364,9 +386,19 @@ if (levels && showVal) {
       setLegend({ time: String(param.time), o: d.open, h: d.high, l: d.low, c: d.close, v: b?.volume });
     });
 
-    chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - 150), to: bars.length + 5 });
-    return () => chart.remove();
-  }, [bars, st, patterns, showST, showVol, showPat, tf, isIndex, heldSummary]);
+    // Atur rentang tampilan sekarang dan sekali lagi setelah tata letak selesai (ukuran kontainer final)
+    let disposed = false;
+    const applyRange = () => {
+      if (!disposed) chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - 150), to: bars.length + 5 });
+    };
+    applyRange();
+    const raf = requestAnimationFrame(applyRange);
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(raf);
+      chart.remove();
+    };
+  }, [box, bars, st, patterns, showST, showVol, showPat, tf, isIndex, heldSummary]);
 
   function handleCopyPlan() {
     if (!tradePlan || !tradePlan.bullish || tradePlan.orderSl === null) return;
@@ -402,6 +434,7 @@ if (levels && showVal) {
 
   return (
     <div className="space-y-4">
+      {notice && <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">{notice}</div>}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Link href="/" className="rounded-lg py-1 pr-2 text-sm text-slate-500 hover:text-slate-800">
@@ -466,7 +499,7 @@ if (levels && showVal) {
               {shown.v !== undefined && <span>Vol {fmtCompact.format(shown.v)}</span>}
             </div>
           )}
-          <div ref={box} className="h-[340px] w-full sm:h-[460px] lg:h-[540px]" />
+          <div ref={setBox} className="h-[340px] w-full sm:h-[460px] lg:h-[540px]" />
           <p className="px-2 pt-1 text-[11px] text-slate-500">
             Supertrend ATR {ST_PERIOD}, multiplier {ST_MULT.toFixed(1)}, source (H+L)/2. Garis putus-putus merah = Order SL (1 tick BEI
             di bawah garis). Scroll untuk zoom, seret untuk menggeser.

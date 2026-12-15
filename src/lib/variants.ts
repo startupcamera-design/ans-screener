@@ -22,6 +22,7 @@ export type VariantParams = {
     ageMin: number; // usia tren minimal (bar)
     ageMax: number; // usia tren maksimal (bar)
     maxGapUpPct: number; // anti-FOMO: batal bila open > close kemarin × (1 + x%)
+    minPrice: number; // harga close minimal (Rp); 0 = tanpa batas. Menyaring saham "gocap" yang sering tak bergerak
   };
   exit: {
     mode: ExitMode;
@@ -55,7 +56,7 @@ export type Variant = {
   params: VariantParams;
 };
 
-const ENTRY: VariantParams["entry"] = { minScore: 86, maxStDistPct: 8, ageMin: 5, ageMax: 40, maxGapUpPct: 1.5 };
+const ENTRY: VariantParams["entry"] = { minScore: 86, maxStDistPct: 8, ageMin: 5, ageMax: 40, maxGapUpPct: 1.5, minPrice: 0 };
 const ALLOC: VariantParams["alloc"] = { slots: 25, perSlotPct: 4, bearishFactor: 0.5 };
 const EXIT_BASE: VariantParams["exit"] = {
   mode: "baseline",
@@ -75,9 +76,22 @@ const EXIT_BASE: VariantParams["exit"] = {
   timeStopMinPct: 4,
 };
 
-function variant(id: string, label: string, role: VariantRole, notes: string, exit: Partial<VariantParams["exit"]>): Variant {
-  return { id, label, role, notes, params: { entry: { ...ENTRY }, exit: { ...EXIT_BASE, ...exit }, alloc: { ...ALLOC } } };
+function variant(
+  id: string,
+  label: string,
+  role: VariantRole,
+  notes: string,
+  exit: Partial<VariantParams["exit"]>,
+  over: { entry?: Partial<VariantParams["entry"]>; alloc?: Partial<VariantParams["alloc"]> } = {}
+): Variant {
+  return {
+    id, label, role, notes,
+    params: { entry: { ...ENTRY, ...over.entry }, exit: { ...EXIT_BASE, ...exit }, alloc: { ...ALLOC, ...over.alloc } },
+  };
 }
+
+// Aturan SL-7 (champion) — dipakai ulang oleh challenger agar hanya SATU hal yang berbeda
+const SL7_EXIT: Partial<VariantParams["exit"]> = { mode: "two_day_flip", beTriggerPct: 8, flipConfirmDays: 2 };
 
 export const VARIANTS: Variant[] = [
   variant("sl0_baseline", "SL-0: Baseline (Supertrend - 1 tick)", "ARCHIVE", "SL mengikuti garis ST", { mode: "baseline" }),
@@ -101,7 +115,17 @@ export const VARIANTS: Variant[] = [
     ],
   }),
   variant("sl7_two_day_flip", "SL-7: Hybrid + 2-Day Bearish Flip Confirm", "CHAMPION", "SOP final Skenario A (docs/CORE.md)", {
-    mode: "two_day_flip", beTriggerPct: 8, flipConfirmDays: 2,
+    ...SL7_EXIT,
+  }),
+  // ---- Challenger (Fase 6B): tiap varian hanya mengubah SATU hal dari champion. Maks 4 agar peluang "pemenang kebetulan" kecil.
+  variant("c1_minprice100", "C1: SL-7 + harga minimal Rp 100", "CHALLENGER", "Menyaring saham gocap (median −0,40% = sinyal tak bergerak)", SL7_EXIT, {
+    entry: { minPrice: 100 },
+  }),
+  variant("c2_flatalloc", "C2: SL-7 + alokasi 100% juga saat IHSG bearish", "CHALLENGER", "Top Pick tampak sama bagusnya di dua rezim", SL7_EXIT, {
+    alloc: { bearishFactor: 1 },
+  }),
+  variant("c3_wideage", "C3: SL-7 + usia tren 3–60 bar", "CHALLENGER", "Sensitivitas terhadap batas usia tren", SL7_EXIT, {
+    entry: { ageMin: 3, ageMax: 60 },
   }),
 ];
 
