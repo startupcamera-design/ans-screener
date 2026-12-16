@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
-  bootstrapCI, ciOverlap, parseEquityCsv, parseTradesCsv, quarterKey, runMetrics, scorecard, validateRun, type LabRun, type LabTrade,
+  bootstrapCI, ciOverlap, outcomesToTrades, parseEquityCsv, parseTradesCsv, patternStatus, periodBreakdown, quarterKey, regimeSplit, rollingStats,
+  runMetrics, scorecard, validateRun, type LabRun, type LabTrade,
 } from "../src/lib/lab.ts";
 
 const near = (a: number | null, b: number, tol: number, msg = "") => assert.ok(a !== null && Math.abs(a - b) <= tol, `${msg} ${a} vs ${b}`);
@@ -84,6 +85,62 @@ for (const bad of [
   { ...good, capital: 0 }, { ...good, trades: "x" }, { ...good, trades: [{ ticker: "A" }] }, { ...good, equity: [["2025-06-13", 1e9]] },
   { ...good, equity: [["2025-06-13", 1e9], ["bukan-tanggal", 5]] }, { ...good, trades: new Array(5001).fill(good.trades[0]) },
 ]) assert.equal(validateRun(bad).ok, false, JSON.stringify(bad)?.slice(0, 60));
+/* ---- pemantau perubahan pola */
+const mkT = (sell: string, pct: number, o: Partial<LabTrade> = {}): LabTrade => ({
+  ...T(pct), sellDate: sell, buyDate: "2026-01-02", reason: "BEARISH_FLIP", ...o,
+});
+const seq = [
+  mkT("2026-01-10", 10), mkT("2026-01-11", -5), mkT("2026-01-12", -5), mkT("2026-01-12", -5, { ticker: "Z.JK" }), mkT("2026-01-15", 20), mkT("2026-01-16", -4),
+];
+const roll = rollingStats(seq, 3);
+assert.equal(roll.length, 3); // 6 transaksi, jendela 3 → titik di transaksi ke-3..6, tanggal 01-12 dirangkum satu titik (nilai terakhir hari itu)
+assert.deepEqual(roll.map((r) => r.date), ["2026-01-12", "2026-01-15", "2026-01-16"]);
+near(roll[0].expectancy, (-5 - 5 - 5) / 3, 1e-9); // jendela [-5(01-11)... urut: 10, -5, -5, -5 → titik terakhir 01-12 memakai (-5,-5,-5)
+near(roll[1].expectancy, (-5 - 5 + 20) / 3, 1e-9);
+near(roll[2].expectancy, (-5 + 20 - 4) / 3, 1e-9);
+assert.equal(roll[0].winRate, 0);
+assert.deepEqual(rollingStats(seq, 10), []); // kurang dari jendela
+assert.equal(rollingStats([], 3).length, 0);
+
+const ref = { expectancy: 2.85, ciLow: 1.33 };
+const pt = (e: number, pf: number | null) => ({ date: "2026-12-15", n: 40, expectancy: e, profitFactor: pf, winRate: 35 });
+assert.equal(patternStatus(null, ref).level, "BELUM_CUKUP");
+assert.equal(patternStatus(pt(2.0, 1.6), ref).level, "HIJAU");
+assert.equal(patternStatus(pt(1.33, 1.3), ref).level, "HIJAU"); // tepat di batas bawah: belum kuning
+assert.equal(patternStatus(pt(1.0, 1.2), ref).level, "KUNING");
+assert.equal(patternStatus(pt(-0.5, 1.1), ref).level, "KUNING"); // negatif tetapi PF ≥ 1: bukan merah
+assert.equal(patternStatus(pt(-0.5, 0.9), ref).level, "MERAH");
+assert.equal(patternStatus(pt(-0.5, null), ref).level, "MERAH"); // PF tak terdefinisi dengan expectancy negatif
+assert.equal(patternStatus(pt(0.5, 1.0), { expectancy: 2.85, ciLow: null }).level, "HIJAU"); // tanpa CI tidak ada batas bawah
+
+const pb = periodBreakdown([
+  mkT("2026-01-10", 10, { reason: "BEARISH_FLIP", holdBars: 10, entryScore: 90, ihsgBullish: true, partialTp: true }),
+  mkT("2026-02-10", -5, { reason: "AUTO_SL_INTRADAY", holdBars: 4, entryScore: 88, ihsgBullish: false }),
+  mkT("2026-03-10", -2, { reason: "TIME_STOP", holdBars: 20, entryScore: 86, ihsgBullish: true }),
+  mkT("2026-04-10", 8, { reason: "BEARISH_FLIP", holdBars: 12, entryScore: 92 }),
+]);
+assert.deepEqual(pb.map((p) => p.key), ["2026-Q1", "2026-Q2"]);
+near(pb[0].stopPct, 100 / 3, 1e-9);
+near(pb[0].flipPct, 100 / 3, 1e-9);
+near(pb[0].timePct, 100 / 3, 1e-9);
+near(pb[0].tpPct, 100 / 3, 1e-9);
+near(pb[0].bullishPct, 200 / 3, 1e-9);
+near(pb[0].avgHold, 34 / 3, 1e-9);
+near(pb[0].avgScore, 88, 1e-9);
+near(pb[0].expectancy, 1, 1e-9); // (10 − 5 − 2) / 3
+assert.equal(pb[1].n, 1);
+const rg = regimeSplit([mkT("2026-01-10", 10), mkT("2026-01-11", -5, { ihsgBullish: false }), mkT("2026-01-12", -3, { ihsgBullish: false })]);
+assert.deepEqual([rg.bullish.n, rg.bearish.n], [1, 2]);
+near(rg.bearish.expectancy, -4, 1e-9);
+assert.equal(regimeSplit([]).bullish.expectancy, null);
+
+const oc = (o: Partial<Parameters<typeof outcomesToTrades>[0][number]>) => ({
+  ticker: "A.JK", entry_date: "2026-12-10", exit_date: "2026-12-20", exit_reason: "BEARISH_FLIP", pnl_pct: 5, holding_bars: 6, partial_tp: false, signal_score: 90, status: "DONE", ...o,
+});
+const conv = outcomesToTrades([oc({}), oc({ status: "OPEN" }), oc({ exit_date: "2026-12-01" }), oc({ pnl_pct: null }), oc({ exit_date: "2026-12-21", pnl_pct: -4 })], "2026-12-15");
+assert.equal(conv.length, 2); // hanya DONE yang selesai setelah batas backtest
+near(conv[0].pnlRp, 2_000_000, 1e-6);
+assert.equal(conv[1].sellDate, "2026-12-21");
 console.log("lab (statistik) OK");
 
 /* ---- paritas dengan laporan backtest-sop pada data sintetis */

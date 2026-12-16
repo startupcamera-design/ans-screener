@@ -269,3 +269,123 @@ export function ciOverlap(a: [number, number] | null, b: [number, number] | null
   if (!a || !b) return true;
   return a[0] <= b[1] && b[0] <= a[1];
 }
+
+/* ====================================================================== Pola (pemantau perubahan pola) */
+
+export type Stat = { n: number; winRate: number | null; expectancy: number | null; profitFactor: number | null };
+
+function statOf(tr: LabTrade[]): Stat {
+  return {
+    n: tr.length,
+    winRate: tr.length ? (tr.filter((t) => t.pnlRp > 0).length / tr.length) * 100 : null,
+    expectancy: tr.length ? mean(tr.map((t) => t.pnlPct)) : null,
+    profitFactor: profitFactor(tr.map((t) => t.pnlRp)),
+  };
+}
+
+export type Period = Stat & {
+  key: string;
+  avgHold: number | null;
+  stopPct: number; // % keluar lewat auto-SL
+  flipPct: number; // % keluar lewat flip bearish
+  timePct: number; // % keluar lewat time-stop
+  tpPct: number; // % memakai TP parsial
+  avgScore: number | null;
+  bullishPct: number; // % entry saat IHSG bullish
+};
+
+/** Diagnosis per periode (mis. kuartal menurut tanggal jual): apa yang berubah ketika hasil melemah? */
+export function periodBreakdown(trades: LabTrade[], keyOf: (t: LabTrade) => string = (t) => quarterKey(t.sellDate)): Period[] {
+  const groups = new Map<string, LabTrade[]>();
+  for (const t of trades) {
+    const k = keyOf(t);
+    (groups.get(k) ?? groups.set(k, []).get(k)!).push(t);
+  }
+  const share = (g: LabTrade[], f: (t: LabTrade) => boolean) => (g.length ? (g.filter(f).length / g.length) * 100 : 0);
+  return [...groups.keys()].sort().map((k) => {
+    const g = groups.get(k)!;
+    return {
+      key: k,
+      ...statOf(g),
+      avgHold: mean(g.map((t) => t.holdBars)),
+      stopPct: share(g, (t) => t.reason === "AUTO_SL_INTRADAY"),
+      flipPct: share(g, (t) => t.reason === "BEARISH_FLIP"),
+      timePct: share(g, (t) => t.reason === "TIME_STOP"),
+      tpPct: share(g, (t) => t.partialTp),
+      avgScore: mean(g.map((t) => t.entryScore)),
+      bullishPct: share(g, (t) => t.ihsgBullish),
+    };
+  });
+}
+
+/** Hasil per rezim IHSG saat entry (menjawab: apakah pemangkasan alokasi saat bearish berguna?). */
+export function regimeSplit(trades: LabTrade[]): { bullish: Stat; bearish: Stat } {
+  return { bullish: statOf(trades.filter((t) => t.ihsgBullish)), bearish: statOf(trades.filter((t) => !t.ihsgBullish)) };
+}
+
+export type RollPoint = { date: string; n: number; expectancy: number; profitFactor: number | null; winRate: number };
+
+/** Statistik bergulir atas `window` transaksi terakhir (urut tanggal jual), satu titik per tanggal (nilai terakhir hari itu). */
+export function rollingStats(trades: LabTrade[], window = 40): RollPoint[] {
+  const s = [...trades].sort((a, b) => (a.sellDate < b.sellDate ? -1 : a.sellDate > b.sellDate ? 1 : a.ticker < b.ticker ? -1 : 1));
+  const out = new Map<string, RollPoint>();
+  for (let i = window - 1; i < s.length; i++) {
+    const w = s.slice(i - window + 1, i + 1);
+    out.set(s[i].sellDate, {
+      date: s[i].sellDate,
+      n: window,
+      expectancy: mean(w.map((t) => t.pnlPct)),
+      profitFactor: profitFactor(w.map((t) => t.pnlRp)),
+      winRate: (w.filter((t) => t.pnlRp > 0).length / window) * 100,
+    });
+  }
+  return [...out.values()];
+}
+
+/** Ambang peringatan dini (usulan awal; dapat disetel). */
+export const PATTERN = { window: 40 } as const;
+
+export type PatternStatus = { level: "HIJAU" | "KUNING" | "MERAH" | "BELUM_CUKUP"; message: string; action: string };
+
+/**
+ * Status dari titik bergulir terakhir terhadap acuan backtest (rata-rata seluruh periode + batas bawah CI 95%).
+ * MERAH: expectancy < 0 dan PF < 1 · KUNING: expectancy di bawah batas bawah CI backtest · selain itu HIJAU.
+ * Ini PANDUAN, bukan perintah: ukuran sampel kecil dan banyak periode datar adalah hal yang wajar pada sistem dengan win rate ~37%.
+ */
+export function patternStatus(last: RollPoint | null, ref: { expectancy: number; ciLow: number | null }): PatternStatus {
+  if (!last) return { level: "BELUM_CUKUP", message: `Butuh minimal ${PATTERN.window} transaksi selesai.`, action: "Belum ada tindakan." };
+  const e = last.expectancy.toFixed(2);
+  if (last.expectancy < 0 && (last.profitFactor ?? 0) < 1) {
+    return {
+      level: "MERAH",
+      message: `Expectancy ${PATTERN.window} transaksi terakhir ${e}% dan profit factor < 1 (${last.date}).`,
+      action: "Pertimbangkan menahan entry baru sampai pulih; tinjau kondisi pasar dan kepatuhan pada aturan.",
+    };
+  }
+  if (ref.ciLow !== null && last.expectancy < ref.ciLow) {
+    return {
+      level: "KUNING",
+      message: `Expectancy ${PATTERN.window} transaksi terakhir ${e}% di bawah batas bawah rentang backtest (${ref.ciLow.toFixed(2)}%) (${last.date}).`,
+      action: "Waspada: pertimbangkan memperkecil ukuran posisi dan pantau; belum tentu perubahan pola.",
+    };
+  }
+  return {
+    level: "HIJAU",
+    message: `Expectancy ${PATTERN.window} transaksi terakhir ${e}% masih di atas batas bawah backtest (${ref.ciLow === null ? "–" : ref.ciLow.toFixed(2)}%) (${last.date}).`,
+    action: "Lanjut seperti biasa.",
+  };
+}
+
+/** Ubah hasil forward (DONE) menjadi bentuk LabTrade agar bisa digabung ke deret bergulir. Hanya yang selesai setelah `after`. */
+export function outcomesToTrades(
+  rows: { ticker: string; entry_date: string | null; exit_date: string | null; exit_reason: string | null; pnl_pct: number | null; holding_bars: number; partial_tp: boolean; signal_score: number; status: string }[],
+  after: string,
+  investedRp = 40_000_000
+): LabTrade[] {
+  return rows
+    .filter((r) => r.status === "DONE" && r.pnl_pct !== null && r.exit_date !== null && r.entry_date !== null && r.exit_date > after)
+    .map((r) => ({
+      ticker: r.ticker, buyDate: r.entry_date as string, sellDate: r.exit_date as string, pnlPct: Number(r.pnl_pct), pnlRp: (Number(r.pnl_pct) / 100) * investedRp,
+      investedRp, holdBars: r.holding_bars, reason: r.exit_reason ?? "", partialTp: r.partial_tp, entryScore: r.signal_score, ihsgBullish: true,
+    }));
+}

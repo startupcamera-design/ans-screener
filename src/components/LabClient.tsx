@@ -2,14 +2,17 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ColorType, createChart } from "lightweight-charts";
+import { ColorType, LineStyle, createChart } from "lightweight-charts";
 import { useAdmin } from "@/lib/use-admin";
-import { ciOverlap, runMetrics, scorecard, validateRun, type LabRun, type RunMetrics } from "@/lib/lab";
+import {
+  PATTERN, ciOverlap, outcomesToTrades, patternStatus, periodBreakdown, regimeSplit, rollingStats, runMetrics, scorecard, validateRun,
+  type LabRun, type RollPoint, type RunMetrics,
+} from "@/lib/lab";
 import { compareToBacktest, pairedDiff, summarizeOutcomes, type OutcomeSummary } from "@/lib/forward-stats";
 import { CHAMPION, VARIANTS, getVariant } from "@/lib/variants";
 import AdminLoginCard from "./AdminLoginCard";
 
-type Tab = "backtest" | "forward";
+type Tab = "backtest" | "pola" | "forward";
 type StoredRun = LabRun & { id: string; importedAt: string };
 type Out = { variant_id: string; ticker: string; signal_date: string; status: string; pnl_pct: number | null };
 
@@ -53,14 +56,14 @@ export default function LabClient() {
       </div>
 
       <div className="flex gap-2">
-        {([["backtest", "Backtest"], ["forward", "Forward (per varian)"]] as [Tab, string][]).map(([k, l]) => (
+        {([["backtest", "Backtest"], ["pola", "Pola"], ["forward", "Forward (per varian)"]] as [Tab, string][]).map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)} className={`rounded-full border px-4 py-1.5 text-sm font-medium ${tab === k ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 text-slate-700 hover:bg-slate-50"}`}>
             {l}
           </button>
         ))}
       </div>
 
-      {tab === "backtest" ? <BacktestTab /> : <ForwardTab />}
+      {tab === "backtest" ? <BacktestTab /> : tab === "pola" ? <PolaTab /> : <ForwardTab />}
 
       <section className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-700">
         <h2 className="font-semibold text-slate-900">Syarat promosi challenger → champion</h2>
@@ -353,6 +356,192 @@ function QuarterHeat({ runs, metrics }: { runs: StoredRun[]; metrics: Map<string
       </div>
     </section>
   );
+}
+
+/* ====================================================================== Pola */
+
+const LEVEL_STYLE: Record<string, string> = {
+  HIJAU: "border-emerald-200 bg-emerald-50 text-emerald-900",
+  KUNING: "border-amber-200 bg-amber-50 text-amber-900",
+  MERAH: "border-rose-200 bg-rose-50 text-rose-900",
+  BELUM_CUKUP: "border-slate-200 bg-slate-50 text-slate-800",
+};
+
+function PolaTab() {
+  const admin = useAdmin();
+  const [run, setRun] = useState<StoredRun | null>(null);
+  const [outs, setOuts] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const [b, fw] = await Promise.all([
+          admin.call("GET", "/api/backtests"),
+          admin.call("GET", "/api/forward?days=365").catch(() => ({ outcomes: [] })),
+        ]);
+        if (!alive) return;
+        const champs = ((b.runs ?? []) as any[]).map(fromDb).filter((r) => r.variantId === CHAMPION.id).sort((x, y) => (x.importedAt < y.importedAt ? 1 : -1));
+        setRun(champs[0] ?? null);
+        setOuts(fw.outcomes ?? []);
+      } catch (e: any) {
+        if (alive) setErr(e.message ?? String(e));
+      } finally {
+        if (alive) setLoading(false);
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [admin.call]);
+
+  const calc = useMemo(() => {
+    if (!run) return null;
+    const live = outcomesToTrades(outs, run.dataTo);
+    const all = [...run.trades, ...live];
+    const roll = rollingStats(all, PATTERN.window);
+    const m = runMetrics(run, 400);
+    const status = patternStatus(roll.length ? roll[roll.length - 1] : null, { expectancy: m.expectancy ?? 0, ciLow: m.expectancyCI ? m.expectancyCI[0] : null });
+    return { all, live: live.length, roll, m, status, periods: periodBreakdown(all), regime: regimeSplit(run.trades) };
+  }, [run, outs]);
+
+  if (loading) return <div className="text-sm text-slate-500">Memuat…</div>;
+  if (err) return <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{err}</div>;
+  if (!run || !calc) {
+    return <div className="rounded-xl border border-slate-200 bg-white px-4 py-6 text-sm text-slate-600">Impor dulu hasil backtest champion (SL-7) di tab Backtest.</div>;
+  }
+  const { m, roll, status, periods, regime } = calc;
+
+  return (
+    <div className="space-y-5">
+      <div className={`rounded-xl border px-4 py-3 text-sm ${LEVEL_STYLE[status.level]}`}>
+        <div className="font-semibold">Status pola: {status.level.replace("_", " ")}</div>
+        <div className="mt-0.5">{status.message}</div>
+        <div className="mt-0.5">{status.action}</div>
+        <div className="mt-1 text-xs opacity-80">
+          Acuan: rata-rata backtest {f(m.expectancy, 2, true)}% per transaksi, batas bawah CI 95% {m.expectancyCI ? f(m.expectancyCI[0], 2, true) : "–"}%. Ambang adalah usulan awal dan hanya panduan: pada sistem dengan win rate ±37%,
+          periode datar sepanjang beberapa bulan adalah hal yang wajar. {calc.live > 0 ? `Termasuk ${calc.live} transaksi forward setelah ${run.dataTo}.` : "Belum ada transaksi forward setelah akhir data backtest."}
+        </div>
+      </div>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="text-sm font-semibold text-slate-800">Expectancy bergulir ({PATTERN.window} transaksi terakhir, menurut tanggal jual)</h2>
+        <p className="mt-0.5 text-xs text-slate-500">
+          Abu-abu = backtest, hijau = forward. Garis putus-putus: rata-rata backtest dan batas bawah rentang kepercayaan. Titik di bawah garis bawah berarti periode itu lebih buruk dari yang wajar menurut backtest.
+        </p>
+        <RollChart roll={roll} dataTo={run.dataTo} mean={m.expectancy} ciLow={m.expectancyCI ? m.expectancyCI[0] : null} />
+      </section>
+
+      <section className="rounded-xl border border-slate-200 bg-white">
+        <div className="border-b border-slate-100 px-4 py-3 text-sm font-semibold text-slate-800">Diagnosis per kuartal (menurut tanggal jual): apa yang berubah saat hasil melemah?</div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <tr>
+                <th className="px-3 py-2">Kuartal</th>
+                <th className="px-3 py-2 text-right">Trans.</th>
+                <th className="px-3 py-2 text-right">Win%</th>
+                <th className="px-3 py-2 text-right">Expectancy</th>
+                <th className="px-3 py-2 text-right">PF</th>
+                <th className="px-3 py-2 text-right">Keluar SL</th>
+                <th className="px-3 py-2 text-right">Keluar flip</th>
+                <th className="px-3 py-2 text-right">Time-stop</th>
+                <th className="px-3 py-2 text-right">TP parsial</th>
+                <th className="px-3 py-2 text-right">Hari pegang</th>
+                <th className="px-3 py-2 text-right">Skor rata-rata</th>
+                <th className="px-3 py-2 text-right">IHSG bullish</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {periods.map((p) => (
+                <tr key={p.key}>
+                  <td className="px-3 py-2 font-medium text-slate-800">{p.key}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{p.n}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{f(p.winRate, 0)}</td>
+                  <td className={`px-3 py-2 text-right tabular-nums ${(p.expectancy ?? 0) < 0 ? "text-rose-700" : "text-emerald-700"}`}>{f(p.expectancy, 2, true)}%</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{p.profitFactor === Infinity ? "∞" : f(p.profitFactor)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{f(p.stopPct, 0)}%</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{f(p.flipPct, 0)}%</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{f(p.timePct, 0)}%</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{f(p.tpPct, 0)}%</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{f(p.avgHold, 1)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{f(p.avgScore, 1)}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{f(p.bullishPct, 0)}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="px-4 py-2 text-[11px] text-slate-500">
+          Cara membaca: kuartal lemah dengan porsi "Keluar SL" naik dan "TP parsial" turun menandakan whipsaw/tren yang gagal lanjut; porsi "IHSG bullish" turun menandakan pasar lemah; skor rata-rata turun menandakan kualitas sinyal menurun.
+          Satu kuartal dengan 30–60 transaksi masih sangat berisik, jadi jangan menarik kesimpulan dari satu kuartal saja.
+        </p>
+      </section>
+
+      <section className="rounded-xl border border-slate-200 bg-white p-4">
+        <h2 className="text-sm font-semibold text-slate-800">Hasil menurut rezim IHSG saat entry (backtest champion)</h2>
+        <table className="mt-2 w-full text-left text-sm">
+          <thead className="text-xs uppercase tracking-wide text-slate-500">
+            <tr>
+              <th className="py-1">Rezim</th>
+              <th className="py-1 text-right">Trans.</th>
+              <th className="py-1 text-right">Win%</th>
+              <th className="py-1 text-right">Expectancy</th>
+              <th className="py-1 text-right">PF</th>
+            </tr>
+          </thead>
+          <tbody>
+            {([["Bullish", regime.bullish], ["Bearish", regime.bearish]] as const).map(([name, s]) => (
+              <tr key={name} className="border-t border-slate-100">
+                <td className="py-1.5 font-medium text-slate-800">{name}</td>
+                <td className="py-1.5 text-right tabular-nums">{s.n}</td>
+                <td className="py-1.5 text-right tabular-nums">{f(s.winRate, 1)}</td>
+                <td className="py-1.5 text-right tabular-nums">{f(s.expectancy, 2, true)}%</td>
+                <td className="py-1.5 text-right tabular-nums">{s.profitFactor === Infinity ? "∞" : f(s.profitFactor)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="mt-2 text-[11px] text-slate-500">
+          Menjawab pertanyaan "apakah memangkas alokasi saat IHSG bearish berguna?" (varian C2). Bila expectancy bearish jauh lebih rendah, pemangkasan masuk akal; bila setara, pemangkasan hanya mengurangi return. Sampel bearish biasanya kecil; perhatikan jumlah transaksinya.
+        </p>
+      </section>
+    </div>
+  );
+}
+
+function RollChart({ roll, dataTo, mean, ciLow }: { roll: RollPoint[]; dataTo: string; mean: number | null; ciLow: number | null }) {
+  // Kontainer sebagai state (callback ref) agar grafik dibuat tepat saat kontainer terpasang
+  const [box, setBox] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!box || roll.length === 0) return;
+    const chart = createChart(box, {
+      autoSize: true,
+      layout: { background: { type: ColorType.Solid, color: "#ffffff" }, textColor: "#475569" },
+      grid: { vertLines: { color: "#f1f5f9" }, horzLines: { color: "#f1f5f9" } },
+      rightPriceScale: { borderColor: "#e2e8f0" },
+      timeScale: { borderColor: "#e2e8f0" },
+    });
+    const fmt = { type: "custom" as const, formatter: (v: number) => `${v.toFixed(2)}%` };
+    const back = roll.filter((p) => p.date <= dataTo);
+    const live = roll.filter((p) => p.date > dataTo);
+    const s1 = chart.addLineSeries({ color: "#475569", lineWidth: 2, priceFormat: fmt, title: "Backtest" });
+    s1.setData(back.map((p) => ({ time: p.date, value: p.expectancy })) as any);
+    if (live.length > 0) {
+      const s2 = chart.addLineSeries({ color: "#059669", lineWidth: 2, priceFormat: fmt, title: "Forward" });
+      const join = back.length ? [back[back.length - 1]] : [];
+      s2.setData([...join, ...live].map((p) => ({ time: p.date, value: p.expectancy })) as any);
+    }
+    if (mean !== null) s1.createPriceLine({ price: mean, color: "#2563eb", lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "rata-rata" });
+    if (ciLow !== null) s1.createPriceLine({ price: ciLow, color: "#d97706", lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "batas bawah CI" });
+    s1.createPriceLine({ price: 0, color: "#dc2626", lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: false, title: "" });
+    chart.timeScale().fitContent();
+    return () => chart.remove();
+  }, [box, roll, dataTo, mean, ciLow]);
+  if (roll.length === 0) return <div className="mt-3 text-sm text-slate-500">Belum cukup transaksi untuk statistik bergulir ({PATTERN.window}).</div>;
+  return <div ref={setBox} className="mt-3 h-[300px] w-full" />;
 }
 
 /* ====================================================================== Forward */

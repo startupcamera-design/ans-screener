@@ -67,6 +67,8 @@ CSV dengan kolom `Ticker, Date/Time, Open, High, Low, Close, Volume(Unit)`. Bari
 | Avg menang / avg kalah | +17,52% / −5,66% |
 | Pertumbuhan per tahun | 2025: +38,13% · 2026: +0,84% |
 
+**Pembaruan 15 Des 2026 (data s/d 15 Des 2026, lewat `/lab`):** SL-7 = 429 transaksi, win rate 36,8%, expectancy +2,85% [CI 95% 1,33; 4,70], PF 1,76, tanpa 3 terbaik +2,03%, CAGR +24,2%, max DD −7,9%, positif di 4 dari 7 kuartal. Selisih antar mode keluar tidak signifikan secara statistik (lihat `docs/EXPERIMENTS.md`). Angka di tabel di atas tetap menjadi acuan verifikasi rerun untuk data s/d 23 Nov 2026.
+
 **Status verifikasi:** angka di atas diambil dari `docs/backtest-archive/backtest-sl-two_day_flip/sop-report.md`. Belum dijalankan ulang di Fase 0 karena data CSV riil tidak ada di repo. **Tugas untukmu:** jalankan
 `npm run backtest:sop -- ./folder-csv-anda --out hasil-fase0`
 dan pastikan modal akhir = Rp 1.392.933.294 dengan 420 transaksi. Bila berbeda, catat penyebabnya di `MASTERPLAN.md` (Keputusan).

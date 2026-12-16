@@ -21,24 +21,44 @@ makin banyak hal dicoba pada data yang sama, makin besar peluang menemukan "pola
 - Dipilih dari 8 mode SL pada data yang sama (in-sample). Modal akhir, profit factor, dan expectancy tertinggi; selisih terhadap mode lain kecil dibanding ketidakpastian (± 420–520 transaksi).
 - Keputusan: ADOPSI sebagai champion, **dengan catatan** harus dikonfirmasi forward test. Lihat `docs/CORE.md` dan `docs/backtest-archive/INDEX.md`.
 
-### C1 `c1_minprice100`: harga minimal Rp 100 (14 Des 2026)
-- Hipotesis: median return −0,40% (= biaya) pada banyak kelompok menandakan sinyal pada saham gocap yang hampir tidak bergerak; menyaringnya menaikkan kualitas.
-- Perubahan: `entry.minPrice = 100`.
-- Hasil: *menunggu backtest dijalankan di data riil (`npm run lab`)*.
-- Keputusan: TUNDA.
+## Hasil backtest riil pertama (15 Des 2026; data 13 Jun 2025 – 15 Des 2026, ±1.115 saham, modal Rp 1 miliar)
 
-### C2 `c2_flatalloc`: alokasi 100% saat IHSG bearish (14 Des 2026)
-- Hipotesis: Top Pick tampak sama bagusnya di IHSG bullish dan bearish (+4,9% vs +4,7% rata-rata 10 hari), jadi pemotongan 50% belum terbukti berguna.
-- Perubahan: `alloc.bearishFactor = 1`. Hanya terlihat di ekuitas portofolio, bukan per transaksi.
-- Hasil: *menunggu backtest dijalankan di data riil*.
-- Keputusan: TUNDA.
+| Varian | Trans. | Win% | Expectancy [95% CI] | PF | Exp. tanpa 3 terbaik | CAGR | Max DD | Kuartal + | Scorecard |
+|---|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| SL-0 baseline | 537 | 33,1 | +1,91 [0,62; 3,44] | 1,58 | +1,27 | +20,7% | −6,1% | 4/7 | 5/5 |
+| SL-1 buffer −1,0% | 486 | 35,0 | +1,87 [0,67; 3,30] | 1,50 | +1,34 | +17,7% | −7,5% | 3/7 | 4/5 |
+| SL-2 buffer −1,5% | 470 | 36,0 | +2,08 [0,78; 3,65] | 1,54 | +1,51 | +19,0% | −8,0% | 3/7 | 4/5 |
+| SL-3 hybrid + EOD flip | 442 | 37,6 | +2,64 [1,02; 4,55] | 1,66 | +1,96 | +22,1% | −7,2% | 4/7 | 5/5 |
+| SL-4 chandelier ATR | 452 | 36,9 | +2,30 [0,93; 3,98] | 1,57 | +1,58 | +20,2% | −7,4% | 3/7 | 4/5 |
+| SL-5 early BE +6% | 459 | 34,6 | +2,41 [0,78; 4,10] | 1,64 | +1,75 | +21,6% | −7,7% | 4/7 | 5/5 |
+| SL-6 ratchet lock | 471 | 36,3 | +2,23 [0,65; 3,65] | 1,60 | +1,58 | +20,9% | −7,2% | 4/7 | 5/5 |
+| **SL-7 champion** | 429 | 36,8 | **+2,85 [1,33; 4,70]** | 1,76 | +2,03 | +24,2% | −7,9% | 4/7 | 5/5 |
+| C1 harga min. Rp 100 | 426 | 37,6 | +2,90 [1,24; 4,85] | 1,76 | +2,08 | +24,2% | −8,2% | 3/7 | 4/5 |
+| C2 alokasi 100% saat bearish | 429 | 36,8 | +2,85 [1,32; 4,70] | 1,80 | +1,99 | +30,5% | −9,0% | 3/7 | 4/5 |
+| C3 usia tren 3–60 | 440 | 36,6 | +2,69 [1,37; 4,70] | 1,74 | +1,89 | +24,8% | −8,6% | 3/7 | 4/5 |
 
-### C3 `c3_wideage`: usia tren 3–60 bar (14 Des 2026)
-- Hipotesis: mengukur sensitivitas hasil terhadap batas usia tren 5–40 (apakah batas itu "dataran" atau puncak tajam).
-- Perubahan: `entry.ageMin = 3`, `entry.ageMax = 60`.
-- Hasil: *menunggu backtest dijalankan di data riil*.
-- Keputusan: TUNDA.
+(Angka SL-7 berbeda dari acuan lama di `docs/CORE.md` — 420 transaksi, +3,00%, PF 1,81, CAGR +25,9% — karena data kini 3 minggu lebih panjang: +9 transaksi dengan hasil lebih rendah.)
+
+### Pembacaan jujur
+1. **Semua varian saling "≈ champion":** rentang kepercayaan expectancy semuanya tumpang-tindih. Jadi **pemilihan SL-7 di atas SL-0 … SL-6 tidak didukung secara statistik**; selisihnya (expectancy 1,9–2,9, CAGR 18–24%) berada di dalam kebisingan dengan ±430–540 transaksi.
+2. **Yang terbukti kuat adalah keunggulan sinyalnya, bukan mode keluarnya:** batas bawah CI expectancy positif pada kedelapan mode keluar (0,62 sampai 1,33). Artinya sistem (skor ≥ 86 + aturan entry) memberi keunggulan in-sample di semua cara keluar yang diuji; cara keluar hanya mengubah detail.
+3. **Konsistensi antar waktu lemah:** SL-7 hanya positif di 4 dari 7 kuartal (lulus kriteria "≥ separuh" tipis: ceil(7/2) = 4). Ini sejalan dengan 2026 yang datar (+0,84% sampai akhir Nov di backtest sebelumnya).
+4. **Rasio return/drawdown (Calmar) hampir sama:** SL-0 3,39 · SL-7 3,06 · SL-3 3,07 · C2 3,39. SL-0 (paling sederhana) setara risk-adjusted walau CAGR lebih rendah.
+
+### C1 `c1_minprice100`: harga minimal Rp 100 (15 Des 2026)
+- Hasil: hanya **3 transaksi** terpengaruh (429 → 426); expectancy +2,90 vs +2,85, PF identik, kuartal positif turun 4 → 3.
+- Keputusan: **TOLAK** (efek nihil). Hipotesis "median −0,40% berasal dari saham gocap" tidak berlaku pada Top Pick: filter skor ≥ 86 dan likuiditas Rp 500 juta sudah menyingkirkannya. Pengamatan median −0,40% di audit lama berasal dari kelompok sinyal yang lebih luas.
+
+### C2 `c2_flatalloc`: alokasi 100% saat IHSG bearish (15 Des 2026)
+- Hasil: per transaksi identik; di portofolio **CAGR +30,5% vs +24,2%**, tetapi **drawdown −9,0% vs −7,9%** dan kuartal positif turun 4 → 3 (kuartal bearish merugi lebih dalam). Calmar 3,39 vs 3,06.
+- Pembacaan: pemangkasan 50% saat bearish **melindungi, dengan biaya return**; bukan kesalahan yang jelas dan bukan keuntungan gratis. Di data ini tidak cukup bukti untuk mengubahnya.
+- Keputusan: **TUNDA** (tetap champion saat ini). Perlu analisis per rezim (berapa kuartal bearish, seberapa dalam) dan replay portofolio forward (6B.9) sebelum memutuskan.
+
+### C3 `c3_wideage`: usia tren 3–60 bar (15 Des 2026)
+- Hasil: +11 transaksi (440), expectancy +2,69 (sedikit turun), PF 1,74, CAGR +24,8%, kuartal positif 3/7.
+- Pembacaan: melebarkan batas usia hampir tidak mengubah hasil → **batas 5–40 bukan puncak tajam (cenderung dataran)**; ini bukti ketahanan, bukan alasan mengganti.
+- Keputusan: **TOLAK** sebagai perbaikan; dicatat sebagai uji sensitivitas yang lulus.
 
 ### C4 filter breadth pasar (rencana, belum diimplementasikan)
-- Hipotesis: tahan entry baru saat persentase saham bullish rendah membantu melewati periode seperti 2026.
-- Butuh perhitungan breadth per tanggal di backtest dan forward; dijadwalkan setelah C1–C3 dievaluasi.
+- Hipotesis: tahan entry baru saat persentase saham bullish rendah membantu melewati periode seperti 2026 (kuartal negatif).
+- Butuh perhitungan breadth per tanggal di backtest dan forward; kandidat berikutnya karena konsistensi antar kuartal adalah kelemahan utama saat ini.

@@ -12,18 +12,5 @@ export function supabaseBrowser(): SupabaseClient {
   return client;
 }
 
-// Supabase membatasi 1000 baris per request: ambil semua halaman.
-export async function fetchAll<T>(
-  build: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
-  pageSize = 1000
-): Promise<T[]> {
-  const all: T[] = [];
-  for (let from = 0; ; from += pageSize) {
-    const { data, error } = await build(from, from + pageSize - 1);
-    if (error) throw new Error(error.message);
-    if (!data || data.length === 0) break;
-    all.push(...data);
-    if (data.length < pageSize) break;
-  }
-  return all;
-}
+// fetchAll (halaman penuh + ulang otomatis saat timeout) ada di ./paging agar bisa diuji; diekspor ulang di sini.
+export { fetchAll, withRetry } from "./paging";
