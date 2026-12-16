@@ -50,6 +50,7 @@ export default function LabClient() {
           </p>
         </div>
         <div className="flex items-center gap-4 text-sm">
+          <Link href="/performance" className="text-slate-500 hover:text-slate-800">Performa nyata</Link>
           <Link href="/forward" className="text-slate-500 hover:text-slate-800">Forward test</Link>
           <Link href="/admin/upload" className="text-slate-500 hover:text-slate-800">← Upload data</Link>
         </div>

@@ -15,6 +15,12 @@ export type ExitMode =
 
 export type VariantRole = "CHAMPION" | "CHALLENGER" | "ARCHIVE";
 
+export type TpTier = {
+  atPct: number;
+  sellRemainingPct: number;
+  tightenSlLow3?: boolean;
+};
+
 export type VariantParams = {
   entry: {
     minScore: number; // skor minimal
@@ -38,6 +44,7 @@ export type VariantParams = {
     flipImmediateLossPct: number; // bila confirm 2 hari: exit langsung bila rugi ≤ x% (negatif)
     tpDailyPct: number; // TP parsial: lonjakan harian ≥ x%
     tpTotalPct: number; // TP parsial: floating profit ≥ x%
+    tpTiers: TpTier[]; // TP bertingkat opsional; kosong = pakai aturan TP parsial tunggal lama
     timeStopBars: number;
     timeStopMinPct: number; // time-stop bila profit < x%
   };
@@ -72,6 +79,7 @@ const EXIT_BASE: VariantParams["exit"] = {
   flipImmediateLossPct: -5,
   tpDailyPct: 12,
   tpTotalPct: 15,
+  tpTiers: [],
   timeStopBars: 20,
   timeStopMinPct: 4,
 };
@@ -85,8 +93,15 @@ function variant(
   over: { entry?: Partial<VariantParams["entry"]>; alloc?: Partial<VariantParams["alloc"]> } = {}
 ): Variant {
   return {
-    id, label, role, notes,
-    params: { entry: { ...ENTRY, ...over.entry }, exit: { ...EXIT_BASE, ...exit }, alloc: { ...ALLOC, ...over.alloc } },
+    id,
+    label,
+    role,
+    notes,
+    params: {
+      entry: { ...ENTRY, ...over.entry },
+      exit: { ...EXIT_BASE, ...exit },
+      alloc: { ...ALLOC, ...over.alloc },
+    },
   };
 }
 
@@ -96,13 +111,18 @@ const SL7_EXIT: Partial<VariantParams["exit"]> = { mode: "two_day_flip", beTrigg
 export const VARIANTS: Variant[] = [
   variant("sl0_baseline", "SL-0: Baseline (Supertrend - 1 tick)", "ARCHIVE", "SL mengikuti garis ST", { mode: "baseline" }),
   variant("sl1_buf1", "SL-1: Buffer ST -1.0% (Max Risk ~8.5%)", "ARCHIVE", "", {
-    mode: "buf1", stBufferPct: 1.0, stMaxRiskPct: 8.5,
+    mode: "buf1",
+    stBufferPct: 1.0,
+    stMaxRiskPct: 8.5,
   }),
   variant("sl2_buf15", "SL-2: Buffer ST -1.5% (Max Risk ~9.0%)", "ARCHIVE", "", {
-    mode: "buf15", stBufferPct: 1.5, stMaxRiskPct: 9.0,
+    mode: "buf15",
+    stBufferPct: 1.5,
+    stMaxRiskPct: 9.0,
   }),
   variant("sl3_eod_hybrid", "SL-3: Hybrid (Hard -8% + BE +10% + EOD Flip)", "ARCHIVE", "Dugaan awal SOP; ternyata bukan aturan final", {
-    mode: "eod_hybrid", beTriggerPct: 10,
+    mode: "eod_hybrid",
+    beTriggerPct: 10,
   }),
   variant("sl4_atr_chandelier", "SL-4: Chandelier ATR (2.5x Entry / 3.0x High)", "ARCHIVE", "", { mode: "atr_chandelier" }),
   variant("sl5_early_be6", "SL-5: Hybrid + Early Breakeven (+6%)", "ARCHIVE", "", { mode: "early_be6", beTriggerPct: 6 }),
@@ -127,6 +147,19 @@ export const VARIANTS: Variant[] = [
   variant("c3_wideage", "C3: SL-7 + usia tren 3–60 bar", "CHALLENGER", "Sensitivitas terhadap batas usia tren", SL7_EXIT, {
     entry: { ageMin: 3, ageMax: 60 },
   }),
+  variant(
+    "c4_tiered_tp_5_10",
+    "C4: SL-7 + TP Bertingkat (+5% jual 25%, +10% jual 50% sisa)",
+    "CHALLENGER",
+    "SL-7 dengan TP bertahap +5% (25% posisi) dan +10% (50% sisa), lanjut 2-day bearish flip",
+    {
+      ...SL7_EXIT,
+      tpTiers: [
+        { atPct: 5, sellRemainingPct: 25, tightenSlLow3: false },
+        { atPct: 10, sellRemainingPct: 50, tightenSlLow3: false },
+      ],
+    }
+  ),
 ];
 
 export const CHAMPION: Variant = VARIANTS.find((v) => v.role === "CHAMPION")!;

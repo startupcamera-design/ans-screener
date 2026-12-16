@@ -41,10 +41,10 @@ export function ceilToIdxTick(price: number): number {
 }
 
 /**
- * Versi pembulatan yang dipakai backtest (hasil acuan di docs/CORE.md dihitung dengan ini).
- * Beda dengan floorToIdxTick hanya saat mundur ≥ 1 tick melewati batas fraksi (mis. 200 − 1 tick:
- * di sini 198, di BEI sebenarnya 199). Pada extraTicks = 0 keduanya identik.
- * TODO (Fase 8, tugas 8.3): uji dampak memakai versi BEI-benar di backtest lewat Gerbang Adopsi.
+- Versi pembulatan yang dipakai backtest (hasil acuan di docs/CORE.md dihitung dengan ini).
+- Beda dengan floorToIdxTick hanya saat mundur ≥ 1 tick melewati batas fraksi (mis. 200 − 1 tick:
+- di sini 198, di BEI sebenarnya 199). Pada extraTicks = 0 keduanya identik.
+- TODO (Fase 8, tugas 8.3): uji dampak memakai versi BEI-benar di backtest lewat Gerbang Adopsi.
  */
 export function floorToIdxTickBt(price: number, extraTicks = 0): number {
   if (!Number.isFinite(price) || price <= 0) return 0;
@@ -257,6 +257,24 @@ export function evaluateEod(pos: PositionState, bar: EodBar, p: VariantParams = 
 /** Pemicu TP parsial 50%: lonjakan harian ≥ 12% atau floating profit ≥ 15% */
 export function partialTpTriggered(dailyJumpPct: number, floatingPct: number, p: VariantParams = C): boolean {
   return dailyJumpPct >= p.exit.tpDailyPct || floatingPct >= p.exit.tpTotalPct;
+}
+
+/** Cek apakah tahap TP bertingkat berikutnya terpicu berdasarkan floating profit (%) */
+export function nextTpTierTriggered(
+  tpStage: number,
+  floatingPct: number,
+  p: VariantParams = C
+): { tierIndex: number; sellRemainingPct: number; tightenSlLow3: boolean } | null {
+  const tier = p.exit.tpTiers[tpStage];
+  if (!tier) return null;
+  if (floatingPct >= tier.atPct) {
+    return {
+      tierIndex: tpStage,
+      sellRemainingPct: tier.sellRemainingPct,
+      tightenSlLow3: tier.tightenSlLow3 ?? false,
+    };
+  }
+  return null;
 }
 
 /** SL sisa lot setelah TP parsial: 1 tick di bawah low 3 hari terakhir */

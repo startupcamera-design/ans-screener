@@ -1,6 +1,6 @@
 // Simulasi Portofolio Realistis (SOP Runner) ANS Screener
 // Menguji alur eksekusi harian penuh: Antrean Limit +1.5%, Anti-FOMO, Auto-SL Intraday,
-// Trailing SL, TP Bertahap 50%, Time-Stop 20 bar, serta perbandingan 8 mode Stop Loss (SL-0 s/d SL-7).
+// Trailing SL, TP Bertahap 50% / Bertingkat, Time-Stop 20 bar, serta perbandingan 8 mode Stop Loss (SL-0 s/d SL-7).
 //
 // Pakai:
 //   npx tsx scripts/backtest-sop.ts ./data-csv [--sl-mode two_day_flip|eod_hybrid|atr_chandelier|early_be6|ratchet_lock|baseline|buf1|buf15] [--dump]
@@ -17,6 +17,7 @@ import {
   evaluateEod,
   initialSl,
   isTopPick,
+  nextTpTierTriggered,
   partialTpTriggered,
   stDistance,
   tightSlAfterPartial,
@@ -222,9 +223,10 @@ type OpenPos = {
   initialLots: number;
   remainingLots: number;
   totalBuyCostRp: number; // termasuk fee beli
-  realizedNetRp: number; // dari TP parsial 50% jika terjadi
+  realizedNetRp: number; // dari TP parsial / bertingkat jika terjadi
   activeSl: number;
   partialTpDone: boolean;
+  tpStage: number;
   holdingBars: number;
   entryScore: number;
   ihsgBullishAtEntry: boolean;
@@ -364,6 +366,7 @@ for (const today of simDates) {
       realizedNetRp: 0,
       activeSl: entryAutoSl,
       partialTpDone: false,
+      tpStage: 0,
       holdingBars: 0,
       entryScore: order.score,
       ihsgBullishAtEntry: order.ihsgBullish,
@@ -371,7 +374,7 @@ for (const today of simDates) {
   }
   pendingBuys = [];
 
-  // 3. INTRADAY & EOD: Cek Auto-SL Intraday, TP Bertahap 50%, Trailing SL, & Sinyal Keluar Besok
+  // 3. INTRADAY & EOD: Cek Auto-SL Intraday, TP Bertingkat / Bertahap, Trailing SL, & Sinyal Keluar Besok
   for (const [ticker, pos] of [...openPositions.entries()]) {
     const bar = todayMap.get(ticker);
     if (!bar) continue;
@@ -391,8 +394,31 @@ for (const today of simDates) {
     const dailyJumpPct = prevBar && prevBar.close > 0 ? ((bar.close - prevBar.close) / prevBar.close) * 100 : 0;
     const floatingPct = ((bar.close - pos.buyPrice) / pos.buyPrice) * 100;
 
-    // 3b. Cek TP Bertahap 50% (Lonjakan harian >= +12% atau floating profit >= +15%)
-    if (!pos.partialTpDone && pos.remainingLots >= 2 && partialTpTriggered(dailyJumpPct, floatingPct, P)) {
+    // 3b. Cek TP Bertingkat (jika P.exit.tpTiers terisi) atau TP Bertahap 50% (mode standar)
+    if (P.exit.tpTiers.length > 0) {
+      while (pos.remainingLots >= 2) {
+        const hit = nextTpTierTriggered(pos.tpStage, floatingPct, P);
+        if (!hit) break;
+
+        const sellLots = Math.floor((pos.remainingLots * hit.sellRemainingPct) / 100);
+        if (sellLots < 1) break;
+
+        const netPartial = sellLots * 100 * bar.close * (1 - FEE_SELL);
+        cash += netPartial;
+        pos.realizedNetRp += netPartial;
+        pos.remainingLots -= sellLots;
+        pos.partialTpDone = true;
+        pos.tpStage += 1;
+
+        if (hit.tightenSlLow3) {
+          const startIdx = Math.max(0, bar.idx - 2);
+          let low3 = Infinity;
+          for (let k = startIdx; k <= bar.idx; k++) low3 = Math.min(low3, tickerSeries[k].low);
+          const tightSl = tightSlAfterPartial(low3);
+          if (tightSl > pos.activeSl) pos.activeSl = tightSl;
+        }
+      }
+    } else if (!pos.partialTpDone && pos.remainingLots >= 2 && partialTpTriggered(dailyJumpPct, floatingPct, P)) {
       const sellLots = Math.floor(pos.remainingLots / 2);
       const netPartial = sellLots * 100 * bar.close * (1 - FEE_SELL);
       cash += netPartial;
@@ -546,6 +572,11 @@ for (const t of closedTrades) {
 const fmtRp = (n: number) => `Rp ${Math.round(n).toLocaleString("id-ID")}`;
 const fmtPct = (n: number) => `${n >= 0 ? "+" : ""}${n.toFixed(2)}%`;
 
+const tpSummary =
+  P.exit.tpTiers.length > 0
+    ? `TP Bertingkat (${P.exit.tpTiers.map((tier) => `+${tier.atPct}% jual ${tier.sellRemainingPct}% sisa`).join(" · ")})`
+    : `TP Parsial 50% (+${P.exit.tpDailyPct}% harian / +${P.exit.tpTotalPct}% total)`;
+
 const report: string[] = [
   "# Hasil Simulasi Portofolio SOP ANS Screener",
   "",
@@ -555,7 +586,7 @@ const report: string[] = [
   `- **Modal Awal:** ${fmtRp(INITIAL_CAPITAL)}`,
   `- **Alokasi per Saham:** ${fmtRp(BASE_ALLOC)} (IHSG Bullish) / ${fmtRp(BASE_ALLOC * P.alloc.bearishFactor)} (IHSG Bearish) · Maks posisi aktif: ${MAX_POSITIONS}`,
   `- **Aturan Entry:** Skor ≥ ${P.entry.minScore}, Risiko SL ≤ -${P.entry.maxStDistPct.toFixed(1).replace(".", ",")}%, Usia Tren ${P.entry.ageMin}–${P.entry.ageMax} bar, Limit Beli Maks +${String(P.entry.maxGapUpPct).replace(".", ",")}% (Anti-FOMO)${P.entry.minPrice > 0 ? `, Harga ≥ Rp ${P.entry.minPrice}` : ""}`,
-  `- **Aturan Exit & TP:** Auto-SL Intraday (${SL_MODE}), Trailing SL, TP Parsial 50% (+${P.exit.tpDailyPct}% harian / +${P.exit.tpTotalPct}% total), Time-Stop ${P.exit.timeStopBars} bar (< +${P.exit.timeStopMinPct}%)`,
+  `- **Aturan Exit & TP:** Auto-SL Intraday (${SL_MODE}), Trailing SL, ${tpSummary}, Time-Stop ${P.exit.timeStopBars} bar (< +${P.exit.timeStopMinPct}%)`,
   `- **Biaya Transaksi:** Beli ${(FEE_BUY * 100).toFixed(2)}% + Jual ${(FEE_SELL * 100).toFixed(2)}%`,
   "",
   "## 2. Kinerja Pertumbuhan Modal",

@@ -96,7 +96,7 @@ Semua migrasi berurutan, idempoten (`if not exists`), dan memberi `grant` sesuai
 | `005_daily_scores.sql` | `daily_scores` (baca publik, tulis service_role) | Fase 5 |
 | `012_screener_latest_fast.sql` | view `screener_latest` versi cepat (LATERAL), indeks parsial `idx_st_signal`; kolom identik, terbukti setara sebelum diganti | Fase 5b |
 | `006_signal_outcomes.sql` | `signal_outcomes` (hasil simulasi per sinyal; admin saja). `signal_log` dihapus dari rencana: `daily_scores` sudah menjadi log sinyal | Fase 6 |
-| `007_trade_journal.sql` | kolom tambahan di `portfolio_positions`, view `trade_stats` | Fase 7 |
+| `007_trade_journal.sql` | *(dibatalkan; Fase 7 tanpa migrasi)* | Fase 7 |
 | `008_data_quality.sql` | `data_quality_flags` (tipe: GAP_HARI, AKHIR_PEKAN, DATA_LAMA, LONJAKAN, SPLIT_DICURIGAI, TICKER_HILANG), view `data_daily_stats`. `upload_logs` dan `ticker_meta` tidak diubah | Fase 4 |
 | `009_backtest_runs.sql` | `backtest_runs` (admin saja). `strategy_variants` dihapus dari rencana: peran varian tinggal di kode (`variants.ts`), promosi = perubahan kode + catatan, jejak audit di git | Fase 6B |
 | `010_lock_portfolio.sql` | cabut akses publik `portfolio_positions` (hanya service_role) | Fase 2 |
@@ -277,15 +277,19 @@ Hasilnya ditampilkan sebagai daftar lulus/gagal, bukan satu angka gabungan.
 
 Selesai bila: dua varian (champion dan satu challenger) hasil backtest-nya bisa diimpor dan dibandingkan di `/lab`; forward test per varian terisi dari Proses Malam; tab Pola menampilkan status. *6B-A terpenuhi di kode; menunggu migrasi 009, `npm run lab` di data riil, dan impor.*
 
-### FASE 7 — Pelacak transaksi nyata (M)
-- [ ] **7.1** `007_trade_journal.sql` (kolom tambahan, view `trade_stats`).
-- [ ] **7.2** Saat membuka posisi dari Top Pick, tautkan ke sinyalnya (`ticker, signal_date, score_version` di `daily_scores` / `signal_outcomes`). Catat rencana (`planned_entry`, `planned_sl`, `planned_qty`) dan realisasi.
-- [ ] **7.3** Saat menutup posisi: alasan exit (SL / trailing / TP / time-stop / manual), biaya aktual, catatan.
-- [ ] **7.4** `src/lib/journal.ts`: hitung **R-multiple**, slippage entry (aktual vs rencana), slippage exit, durasi tahan, kepatuhan aturan (apakah exit sesuai SOP atau manual).
-- [ ] **7.5** Halaman `/performance`: kurva ekuitas dari transaksi nyata, win rate, expectancy, profit factor, rata-rata R, distribusi R, **perbandingan dengan hasil simulasi sinyal yang sama** (selisih = biaya eksekusi dan disiplin), serta daftar transaksi manual yang menyimpang dari SOP.
-- [ ] **7.6** Monitor penyimpangan: peringatan bila expectancy transaksi nyata (n ≥ 30) berada di luar rentang kepercayaan backtest.
+### FASE 7 — Pelacak transaksi nyata (M) — versi ringan, tanpa migrasi
+Keputusan desain: semua data yang dibutuhkan sudah ada (posisi tertutup di `portfolio_positions` dan hasil simulasi sinyal di `signal_outcomes`), jadi **tidak ada tabel/kolom baru dan `PortfolioManager` tidak diubah**. Pencocokan posisi ↔ sinyal dilakukan saat tampil (ticker sama dan tanggal entry simulasi ≤ 3 hari dari tanggal beli).
 
-Selesai bila: satu posisi dapat dibuka dari Top Pick, ditutup, dan muncul lengkap di `/performance` beserta pembandingnya.
+- [x] **7.1** *(dibatalkan: tidak perlu migrasi)* `007_trade_journal.sql` tidak dibuat.
+- [~] **7.2** Tautan posisi ↔ sinyal dihitung saat tampil (`matchSim`), bukan disimpan. Rencana entry/SL tidak disimpan terpisah: pembanding adalah open hari entry pada simulasi dan stop keras −8%.
+- [x] **7.3** Alasan keluar sudah ada di Portofolio (`exit_reason`); P&L memakai biaya standar 0,15% + 0,25% (biaya aktual broker belum dicatat).
+- [x] **7.4** `src/lib/journal.ts` (+ `tests/journal.test.ts`): P&L % dan Rp bersih, **R-multiple** (1R = stop keras −8%), selisih harga beli vs open simulasi, selisih hasil nyata − simulasi, lama pegang, tanda disiplin (keluar manual, tanpa SL, SL lebih jauh dari −8%), ringkasan, dan kurva P&L kumulatif.
+- [x] **7.5** `/performance` (admin): kartu (transaksi, win rate, expectancy, PF, rata-rata R, total P&L), kurva P&L kumulatif, bagian disiplin dan biaya eksekusi, rincian menurut alasan keluar, tabel transaksi tertutup dengan simulasinya.
+- [x] **7.6** Penilaian terhadap backtest (sesuai / di bawah / jauh di bawah; butuh ≥ 30 transaksi) memakai `compareToBacktest` yang sama dengan halaman forward.
+
+Batasan: posisi dibuka sebelum pencatatan sinyal (sebelum migrasi 005) tidak punya pasangan simulasi; hasil per saham memakai harga jual penuh (tidak ada TP parsial di Portofolio); biaya aktual broker belum dicatat.
+
+Selesai bila: satu posisi yang ditutup di Portofolio muncul lengkap di `/performance` beserta pembandingnya. *Menunggu: deploy dan satu posisi nyata yang ditutup.*
 
 ### FASE 8 — Penajaman skor, **research dulu, produksi belakangan** (L, boleh dibelah)
 Tidak ada perubahan skor produksi di fase ini kecuali lolos Gerbang Adopsi. Setiap eksperimen dicatat di `docs/EXPERIMENTS.md` (hipotesis, setelan, hasil, keputusan) supaya kamu tahu berapa banyak hal yang sudah dicoba (makin banyak dicoba, makin besar peluang menemukan "pola" yang hanya kebetulan).
@@ -389,7 +393,7 @@ Perbarui bagian ini di akhir setiap sesi.
 | 5 | **selesai; 005 dan 012 sudah dijalankan; view 67× lebih cepat (8.381 → 125 ms); konfirmasi grafik saham dan hilangnya timeout masih ditunggu** | 14 Des 2026 | `npm test`: 10 file tes lulus (+ `scores`). |
 | 6 | **selesai di kode; 006 dijalankan oleh pengguna?** (menunggu konfirmasi) | 14 Des 2026 | `npm test`: 12 file tes lulus; paritas simulator = backtest pada 654 transaksi. |
 | 6B | **6B-A dan tab Pola (6B.8) selesai; Lab sudah berisi hasil riil (11 varian)**; tersisa replay portofolio (6B.9), uji dataran otomatis, kepadatan sinyal/breadth | 16 Des 2026 | `npm test`: 13 file tes lulus; statistik lab identik dengan laporan backtest. |
-| 7 | belum | | |
+| 7 | **selesai di kode (versi ringan, tanpa migrasi); menunggu deploy dan posisi nyata yang ditutup** | 16 Des 2026 | `npm test`: 14 file tes lulus. |
 | 8 | belum | | |
 | 9 | belum | | |
 | 10 | belum | | |
@@ -417,6 +421,7 @@ Belum: pengguna menjalankan 003 + diagnostik dan mengirim hasil blok C dan D; si
 **Fase 6 (14 Des 2026).** Selesai: 006, `forward.ts`, `forward-stats.ts`, `/api/forward`, `/forward`, langkah forward di `UploadClient`, `check-schema`/`check-security` mencakup `signal_outcomes`, `tests/forward.test.ts`. Temuan: skenario TP parsial menunjukkan SL breakeven (+8%) mendominasi SL ketat Low-3-hari bila keduanya berlaku di hari yang sama; artefak floating-point breakeven (beli 1000 → SL 1000) ikut tereproduksi di simulator (sengaja, lihat CORE bagian 7). Untuk Fase 6B: `simulateTrade(sig, prior, bars, params)` sudah menerima parameter varian, jadi challenger cukup didaftarkan di `variants.ts` dan dievaluasi dengan loop yang sama; `signal_outcomes` sudah berkunci `variant_id`. Mode chandelier tidak didukung di forward (tidak ada ATR tersimpan).
 
 **Hasil Lab riil pertama (15 Des 2026).** Pengguna mengimpor 11 varian. Temuan: semua varian saling "≈ champion" (CI expectancy tumpang-tindih), batas bawah CI expectancy positif di semua mode keluar (keunggulan ada di sinyal, bukan mode keluar), SL-7 positif di 4/7 kuartal (konsistensi lemah), C1 efek nihil (3 transaksi), C2 CAGR +30,5% tetapi DD −9,0% (trade-off, ditunda), C3 hampir sama (batas usia = dataran). Detail di `docs/EXPERIMENTS.md`. Kandidat berikutnya: C4 breadth dan analisis per rezim IHSG karena kelemahan utama adalah konsistensi antar kuartal.
+**Fase 7 (16 Des 2026).** `journal.ts` + `/performance`. Catatan: pencocokan posisi ↔ sinyal memakai `entry_date` simulasi (champion); `signal_outcomes` hanya ada sejak migrasi 006, sehingga transaksi lama tidak punya pembanding. Pembacaan kurva/peta kuartal pengguna dicatat di `docs/EXPERIMENTS.md` (keuntungan terkonsentrasi di 2025-Q3/Q4; 2026 ≈ +0,2%; pola kuartal identik di semua varian; hanya satu peralihan rezim sehingga filter regime berisiko overfit). Konfirmasi pengguna: grafik saham sudah langsung muncul.
 **Tab Pola (16 Des 2026).** `lab.ts` bertambah: `rollingStats`, `periodBreakdown`, `regimeSplit`, `patternStatus`, `outcomesToTrades` (+ tes tangan). Forward ikut deret bergulir hanya untuk transaksi yang selesai setelah `dataTo` backtest agar tidak dihitung ganda; rezim IHSG forward belum disimpan per transaksi sehingga tabel rezim memakai backtest saja.
 **Galat build pengguna (15 Des 2026).** `StockChart` mengimpor `withRetry` dari `supabase-browser`, tetapi repo pengguna belum memiliki `paging.ts`/`supabase-browser.ts` baru dari patch 5b (hanya migrasi 012 yang dijalankan). Dibuat `patch-fase6b-fix.zip` berisi tiga berkas itu. Pelajaran: patch kumulatif hanya memuat berkas yang berubah; urutan penerapan wajib berurutan.
 **Perbaikan grafik saham (15 Des 2026).** Laporan pengguna: grafik tidak muncul saat halaman pertama dibuka, muncul setelah klik tab. Penyebab paling mungkin: efek `createChart` bergantung pada `useRef` kontainer yang baru dirender setelah `loading` selesai; bila efek sempat berjalan sebelum kontainer terpasang dan dependensinya tidak berubah lagi, grafik tidak pernah dibuat (klik tab mengubah dependensi sehingga dibuat ulang). Perbaikan: kontainer disimpan sebagai STATE (callback ref) dan masuk dependensi efek; rentang tampilan diterapkan lagi setelah tata letak (requestAnimationFrame). Pola yang sama dipakai di grafik `/lab`. Belum direproduksi di browser; menunggu konfirmasi pengguna.

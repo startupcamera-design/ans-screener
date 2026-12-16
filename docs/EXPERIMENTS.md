@@ -45,6 +45,13 @@ makin banyak hal dicoba pada data yang sama, makin besar peluang menemukan "pola
 3. **Konsistensi antar waktu lemah:** SL-7 hanya positif di 4 dari 7 kuartal (lulus kriteria "≥ separuh" tipis: ceil(7/2) = 4). Ini sejalan dengan 2026 yang datar (+0,84% sampai akhir Nov di backtest sebelumnya).
 4. **Rasio return/drawdown (Calmar) hampir sama:** SL-0 3,39 · SL-7 3,06 · SL-3 3,07 · C2 3,39. SL-0 (paling sederhana) setara risk-adjusted walau CAGR lebih rendah.
 
+### Pembacaan kurva ekuitas dan peta kuartal (16 Des 2026)
+Return per kuartal SL-7: 2025-Q2 −3,2 (parsial, 2,5 minggu) · **Q3 +22,9 · Q4 +16,1** · 2026-Q1 +0,0 · Q2 −1,0 · Q3 +4,6 · Q4 −3,2 (parsial, 2,5 bulan). Majemuk: H2 2025 = **+42,7%**; 2026 sampai 15 Des = **+0,2%**; total +38,5%.
+1. **Seluruh keuntungan berasal dari dua kuartal (2025-Q3 dan Q4).** Selama ±11 bulan terakhir ekuitas hampir datar (dua puncak, Jan–Feb dan Sep 2026, masing-masing diikuti penurunan).
+2. **Pola kuartal hampir identik di semua varian** (negatif di 2025-Q2, 2026-Q2, 2026-Q4; positif di 2026-Q3). Jadi hasil didominasi kondisi pasar/sinyal, bukan aturan keluar; tidak ada varian yang "menyelamatkan" 2026.
+3. **C2 hanya menang di 2025-Q3** (+33,5 vs +22,9); di 2026 majemuknya −0,2% vs SL-7 +0,2%, dan lebih dalam di kuartal lemah (Q4 −4,3 vs −3,2). Keunggulan CAGR-nya berasal dari satu kuartal: bukti terlalu tipis untuk mengubah pemangkasan alokasi.
+4. **Hanya ada satu peralihan rezim (bull kuat → datar)** dalam data. Filter apa pun (mis. C4 breadth) yang dipilih untuk memisahkan keduanya hanya punya satu contoh untuk "belajar": risiko overfitting tinggi. Bukti yang bisa dipercaya hanya dari forward test.
+
 ### C1 `c1_minprice100`: harga minimal Rp 100 (15 Des 2026)
 - Hasil: hanya **3 transaksi** terpengaruh (429 → 426); expectancy +2,90 vs +2,85, PF identik, kuartal positif turun 4 → 3.
 - Keputusan: **TOLAK** (efek nihil). Hipotesis "median −0,40% berasal dari saham gocap" tidak berlaku pada Top Pick: filter skor ≥ 86 dan likuiditas Rp 500 juta sudah menyingkirkannya. Pengamatan median −0,40% di audit lama berasal dari kelompok sinyal yang lebih luas.
